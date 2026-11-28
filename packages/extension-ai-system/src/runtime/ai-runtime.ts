@@ -464,6 +464,7 @@ export class AiRuntime {
       result = await sessionHost.runTurn({
         sessionId: session.id,
         text,
+        published,
         role,
         systemPrompt,
         approvalMode: this.approvalMode,

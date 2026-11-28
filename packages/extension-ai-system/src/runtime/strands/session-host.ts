@@ -12,18 +12,28 @@ import {
 import type { ModelProvider } from '../models/types';
 import type { SystemPromptEnhancer } from '../specialists';
 import { buildToolCatalog } from '../tools/catalog';
-import type { ChatMessage, MessagePart, SpecialistRole, TokenUsage, ToolApprovalMode } from '../types';
+import type {
+  ChatMessage,
+  MessagePart,
+  SessionAttachment,
+  SpecialistRole,
+  TokenUsage,
+  ToolApprovalMode,
+} from '../types';
 import { createChatAgent, type CreateChatAgentOptions } from './agent-factory';
 import type { ChatAppData } from './app-data';
 import { chatSessionStore, type ImmutableSnapshotMeta } from './chat-session-store';
 import type { ProgressListener } from './docks-model';
 import { chatMessagesFromAgent, lastAssistantMessage, toolResultPayload } from './history';
+import { buildInvokeContent } from './invoke-content';
 import { messagePartFromModelStream, tokenUsageFromMetadata } from './stream-events';
 import { toFunctionTool } from './tool-adapter';
 
 export interface SessionHostTurnInput {
   sessionId: string;
   text: string;
+  /** This turn's published attachments (payloads) — catalog + vision for invoke. */
+  published?: SessionAttachment[];
   role: SpecialistRole;
   systemPrompt: string;
   approvalMode: ToolApprovalMode;
@@ -149,7 +159,7 @@ export class SessionHost {
     live.toolStartedAt.clear();
 
     try {
-      const result = await live.agent.invoke(input.text || ' ', {
+      const result = await live.agent.invoke(buildInvokeContent(input.text, input.published), {
         cancelSignal: input.signal,
       });
 

@@ -1,7 +1,9 @@
 import {
   AfterInvocationEvent,
+  AfterToolCallEvent,
   Agent,
   BeforeModelCallEvent,
+  BeforeToolCallEvent,
   Message,
   ModelStreamUpdateEvent,
   type FunctionTool,
@@ -15,7 +17,7 @@ import { createChatAgent, type CreateChatAgentOptions } from './agent-factory';
 import type { ChatAppData } from './app-data';
 import { chatSessionStore, type ImmutableSnapshotMeta } from './chat-session-store';
 import type { ProgressListener } from './docks-model';
-import { chatMessagesFromAgent, lastAssistantMessage } from './history';
+import { chatMessagesFromAgent, lastAssistantMessage, toolResultPayload } from './history';
 import { messagePartFromModelStream, tokenUsageFromMetadata } from './stream-events';
 import { toFunctionTool } from './tool-adapter';
 
@@ -50,6 +52,8 @@ interface LiveAgent {
   turn: SessionHostTurnInput | null;
   /** Token usage accumulated from modelMetadataEvent during the active turn. */
   turnUsage: TokenUsage;
+  /** Start times for in-flight tools (for durationMs on streamed parts). */
+  toolStartedAt: Map<string, number>;
 }
 
 function modelKey(model: CreateChatAgentOptions['model']): string {
@@ -142,6 +146,7 @@ export class SessionHost {
     const live = await this.ensureAgent(input);
     live.turn = input;
     live.turnUsage = { inputTokens: 0, outputTokens: 0 };
+    live.toolStartedAt.clear();
 
     try {
       const result = await live.agent.invoke(input.text || ' ', {
@@ -240,6 +245,7 @@ export class SessionHost {
       stale: false,
       turn: null,
       turnUsage: { inputTokens: 0, outputTokens: 0 },
+      toolStartedAt: new Map(),
     };
     this.attachHooks(input.sessionId, live);
     this.agents.set(input.sessionId, live);
@@ -255,6 +261,39 @@ export class SessionHost {
       }
       const part = messagePartFromModelStream(sessionId, event.event);
       if (part) live.turn?.onPart?.(part.part);
+    });
+
+    live.agent.addHook(BeforeToolCallEvent, (event) => {
+      const turn = live.turn;
+      if (!turn?.onPart) return;
+      const { toolUseId, name, input } = event.toolUse;
+      live.toolStartedAt.set(toolUseId, Date.now());
+      turn.onPart({
+        type: 'tool',
+        id: toolUseId,
+        name,
+        args: input,
+        status: 'running',
+      });
+    });
+
+    live.agent.addHook(AfterToolCallEvent, (event) => {
+      const turn = live.turn;
+      if (!turn?.onPart) return;
+      const { toolUseId, name, input } = event.toolUse;
+      const started = live.toolStartedAt.get(toolUseId);
+      live.toolStartedAt.delete(toolUseId);
+      const durationMs = started != null ? Math.max(0, Date.now() - started) : undefined;
+      const status = event.error || event.result.status === 'error' ? 'error' : 'done';
+      turn.onPart({
+        type: 'tool',
+        id: toolUseId,
+        name,
+        args: input,
+        status,
+        result: toolResultPayload(event.result.content),
+        ...(durationMs != null ? { durationMs } : {}),
+      });
     });
 
     live.agent.addHook(BeforeModelCallEvent, () => {

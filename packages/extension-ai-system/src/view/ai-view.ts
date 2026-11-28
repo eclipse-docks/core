@@ -2707,9 +2707,12 @@ function mergePart(parts: MessagePart[], part: MessagePart): MessagePart[] {
     next[next.length - 1] = { ...last, text: last.text + part.text, status: part.status };
     return next;
   }
-  if (part.type === 'tool' && last?.type === 'tool' && last.id === part.id) {
-    next[next.length - 1] = part;
-    return next;
+  if (part.type === 'tool') {
+    const index = next.findIndex((entry) => entry.type === 'tool' && entry.id === part.id);
+    if (index >= 0) {
+      next[index] = part;
+      return next;
+    }
   }
   next.push(part);
   return next;

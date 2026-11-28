@@ -46,7 +46,8 @@ function toolPartsFromAssistant(message: Message): MessagePart[] {
   return parts;
 }
 
-function toolResultPayload(content: unknown): unknown {
+/** Normalize Strands tool-result content for chat UI / persistence. */
+export function toolResultPayload(content: unknown): unknown {
   if (!Array.isArray(content)) return content;
   return content.map((block: unknown) => {
     if (block && typeof block === 'object' && 'type' in block && (block as { type: string }).type === 'textBlock') {
@@ -74,18 +75,46 @@ function applyToolResults(parts: MessagePart[], message: Message): void {
   }
 }
 
-/** Project Strands messages into docks chat messages for the UI / `sessions.list()`. */
+function mergeUsage(into: TokenUsage | undefined, next: TokenUsage | undefined): TokenUsage | undefined {
+  if (!into) return next;
+  if (!next) return into;
+  return {
+    inputTokens: into.inputTokens + next.inputTokens,
+    outputTokens: into.outputTokens + next.outputTokens,
+  };
+}
+
+/**
+ * Project Strands messages into docks chat messages for the UI / `sessions.list()`.
+ * Tool rounds and the final reply from one agent turn collapse into a single assistant message
+ * so the chat can show expandable step details under the summary bubble.
+ */
 export function chatMessagesFromAgent(messages: Message[]): ChatMessage[] {
   const out: ChatMessage[] = [];
-  let pendingTools: MessagePart[] = [];
+  let pendingParts: MessagePart[] = [];
+  let pendingUsage: TokenUsage | undefined;
+
+  const flushAssistant = () => {
+    if (!pendingParts.length) return;
+    out.push({
+      id: `msg-${out.length}-a`,
+      role: 'assistant',
+      parts: pendingParts,
+      createdAt: Date.now(),
+      ...(pendingUsage ? { usage: pendingUsage } : {}),
+    });
+    pendingParts = [];
+    pendingUsage = undefined;
+  };
 
   for (const message of messages) {
     if (message.role === 'user') {
       const hasToolResults = message.content.some((block) => block.type === 'toolResultBlock');
       if (hasToolResults) {
-        applyToolResults(pendingTools, message);
+        applyToolResults(pendingParts, message);
         continue;
       }
+      flushAssistant();
       const text = textOf(message);
       if (!text) continue;
       out.push({
@@ -99,25 +128,18 @@ export function chatMessagesFromAgent(messages: Message[]): ChatMessage[] {
 
     const tools = toolPartsFromAssistant(message);
     const text = textOf(message);
-    const parts: MessagePart[] = [...tools];
-    if (text) parts.push({ type: 'text', text });
-    if (!parts.length) continue;
+    if (!tools.length && !text) continue;
 
-    if (tools.length) pendingTools = tools;
-    const usage = usageFromMessage(message);
-    out.push({
-      id: `msg-${out.length}-a`,
-      role: 'assistant',
-      parts,
-      createdAt: Date.now(),
-      ...(usage ? { usage } : {}),
-    });
+    pendingParts.push(...tools);
+    if (text) pendingParts.push({ type: 'text', text });
+    pendingUsage = mergeUsage(pendingUsage, usageFromMessage(message));
   }
 
+  flushAssistant();
   return out;
 }
 
-/** Last assistant message after a turn (for TOPIC.messageDone). */
+/** Last assistant message after a turn (for TOPIC.messageDone) — includes tools from that turn. */
 export function lastAssistantMessage(messages: Message[]): ChatMessage | null {
   const projected = chatMessagesFromAgent(messages);
   for (let i = projected.length - 1; i >= 0; i--) {

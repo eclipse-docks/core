@@ -132,7 +132,7 @@ export class DocksMDEditor extends DocksPart implements EditorContentProvider {
         const path = this.getFilePath();
         if (!path) return false;
         const name = path.split(/[/\\]/).pop() ?? '';
-        return /^plan-.+\.plan\.md$/i.test(name);
+        return /^.+\.plan\.md$/i.test(name);
     }
 
     private async buildPlan(): Promise<void> {

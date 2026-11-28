@@ -11,7 +11,9 @@ describe('plan files', () => {
     expect(planFileName('Add a status bar')).toBe('plan-add-a-status-bar.plan.md');
     expect(planFileName('Todo')).toBe('plan-todo.plan.md');
     expect(isPlanFilePath('My Folder/plan-todo.plan.md')).toBe(true);
+    expect(isPlanFilePath('todo-app/todo-app.plan.md')).toBe(true);
     expect(isPlanFilePath('notes.md')).toBe(false);
+    expect(isPlanFilePath('plan.md')).toBe(false);
     expect(buildPlanPrompt('My Folder/plan-todo.plan.md')).toContain('# Files');
   });
 
@@ -20,7 +22,7 @@ describe('plan files', () => {
       path: 'IndexedDB/plan-daily-todos.plan.md',
     });
     expect(planWriteTarget({ description: 'daily todos' })).toEqual({ path: 'plan-daily-todos.plan.md' });
-    expect(planWriteTarget({ path: 'notes.md' })).toEqual({ error: 'path must be a plan-*.plan.md file' });
+    expect(planWriteTarget({ path: 'notes.md' })).toEqual({ error: 'path must be a *.plan.md file' });
     expect(planWriteTarget({})).toEqual({ error: 'description is required when path is omitted' });
   });
 

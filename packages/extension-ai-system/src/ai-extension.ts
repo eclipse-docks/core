@@ -59,7 +59,7 @@ registerAll({
     parameters: [
       {
         name: 'path',
-        description: 'Workspace path of a plan-<description>.plan.md file',
+        description: 'Workspace path of a *.plan.md file',
         required: true,
       },
     ],

@@ -13,16 +13,17 @@ export function planFileName(description: string): string {
   return `plan-${planSlug(description)}.plan.md`;
 }
 
+/** True for any `*.plan.md` (including `plan-<slug>.plan.md` from {@link planFileName}). */
 export function isPlanFilePath(path: string): boolean {
   const name = path.split(/[/\\]/).pop() ?? '';
-  return /^plan-.+\.plan\.md$/i.test(name);
+  return /^.+\.plan\.md$/i.test(name);
 }
 
 /** Existing `path` is replaced. A description starts a new plan, or replaces the file of the same name. */
 export function planWriteTarget(args: { path?: unknown; description?: unknown }): { path: string } | { error: string } {
   const path = String(args.path ?? '').trim();
   if (path) {
-    if (!isPlanFilePath(path)) return { error: 'path must be a plan-*.plan.md file' };
+    if (!isPlanFilePath(path)) return { error: 'path must be a *.plan.md file' };
     return { path };
   }
   const description = String(args.description ?? '').trim();
@@ -33,7 +34,7 @@ export function planWriteTarget(args: { path?: unknown; description?: unknown })
 /** Behavior contract for every plan. */
 export function planDocumentGuide(): string {
   return [
-    'Every plan is a plan-<short-description>.plan.md file. There is no separate spec file.',
+    'Every plan is a *.plan.md file (new plans use plan-<short-description>.plan.md). There is no separate spec file.',
     'The plan is the behavior contract and the ground truth for Build. Write it in this order:',
     '# Requirements — the user\'s request, paraphrased in correct language. Fix typos and unclear wording. Do not copy the user\'s text into the plan.',
     '# Spec — the contract the implementation must satisfy.',

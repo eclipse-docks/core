@@ -1,7 +1,7 @@
 ---
 name: eclipse-docks-canvas
 description: >-
-  Implement Eclipse Docks canvases (.canvas.js) from a plan-*.plan.md file:
+  Implement Eclipse Docks canvases (.canvas.js) from a *.plan.md file:
   CanvasView UIs, dashboards, todo apps, widgets, maps, and previewable tools.
   Use when the user wants an interactive view, canvas, widget, or .canvas.js
   file, or when a plan file is open — even if they do not say "canvas".

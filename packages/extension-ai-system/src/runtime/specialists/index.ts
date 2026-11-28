@@ -23,7 +23,7 @@ export function systemPromptFor(
     case 'explore':
       return `${preamble}\nMode: EXPLORE (read-only). Use shell verbs marked (r). Do not run verbs marked (w). Goal: ${goal}`;
     case 'build':
-      return `${preamble}\nMode: BUILD. Implement the goal using tools when needed. When the goal is to implement a plan-*.plan.md file, read that plan once, load the one skill those files need, then create or update each file under # Files in this turn. Do not revise the plan, and do not list or re-read once you have it. When the user instead asks to change behavior, revise that same plan file first, paraphrased in correct language with typos fixed, then update the implementation so the plan still holds. Do not create a different plan file, and do not leave the plan describing the old behavior. Goal: ${goal}`;
+      return `${preamble}\nMode: BUILD. Implement the goal using tools when needed. When the goal is to implement a *.plan.md file, read that plan once, load the one skill those files need, then create or update each file under # Files in this turn. Do not revise the plan, and do not list or re-read once you have it. When the user instead asks to change behavior, revise that same plan file first, paraphrased in correct language with typos fixed, then update the implementation so the plan still holds. Do not create a different plan file, and do not leave the plan describing the old behavior. Goal: ${goal}`;
     default:
       return `${preamble}\nGoal: ${goal}`;
   }

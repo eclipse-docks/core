@@ -29,7 +29,7 @@ export const createPlanTool: ToolDefinition = {
     properties: {
       path: {
         type: 'string',
-        description: 'Existing plan-*.plan.md to rewrite. Required when this work already has a plan.',
+        description: 'Existing *.plan.md to rewrite. Required when this work already has a plan.',
       },
       description: {
         type: 'string',
@@ -51,7 +51,7 @@ export const createPlanTool: ToolDefinition = {
     if ('error' in target) throw new Error(target.error);
     const qualified = await qualifyWorkspaceToolPath(target.path, 'write');
     if (!qualified.ok) throw new Error(qualified.error);
-    if (!isPlanFilePath(qualified.path)) throw new Error('path must be a plan-*.plan.md file');
+    if (!isPlanFilePath(qualified.path)) throw new Error('path must be a *.plan.md file');
     const resource = await resolveFile(qualified.path);
     if (!resource) throw new Error('No workspace / not a file');
     await resource.saveContents(contents);

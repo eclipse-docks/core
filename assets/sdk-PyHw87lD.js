@@ -1,0 +1,1 @@
+var e={};throw Error(`Could not resolve "@aws/bedrock-token-generator" imported by "@strands-agents/sdk". Is it installed?`);export{e as default};

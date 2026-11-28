@@ -44,7 +44,4 @@ export function registerAiSessionsRoot(): void {
       icon: 'robot',
     },
   });
-
-  // Keep the store mounted so shell/tools can resolve session attachment paths.
-  void workspaceService.connectFolder({ aiSessions: true }).catch(() => undefined);
 }

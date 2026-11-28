@@ -2,10 +2,8 @@ import type {
   Checkpoint,
   ChatMessage,
   AiSession,
-  ModelPolicy,
   SpecialistRole,
 } from '../types';
-import { compactHistory } from '../compact/compaction';
 
 function sid(): string {
   return `session-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -141,43 +139,6 @@ export class SessionRuntime {
     return { sessionId: input.sessionId };
   }
 
-  /**
-   * Truncate history and store a compaction summary.
-   * Pass `summary` to override the extractive default (e.g. LLM summary).
-   * Returns whether history was shortened.
-   */
-  compact(
-    sessionId: string,
-    keepCount = 12,
-    summary?: string,
-  ): { didCompact: boolean; summary: string } {
-    const session = this.sessions.get(sessionId);
-    if (!session) return { didCompact: false, summary: '' };
-    const result = compactHistory(session.history, {
-      keepCount,
-      previousSummary: session.compactionSummary,
-    });
-    if (!result.didCompact) {
-      return { didCompact: false, summary: session.compactionSummary ?? '' };
-    }
-    const nextSummary = (summary?.trim() || result.summary || session.compactionSummary || '').trim();
-    this.update(sessionId, {
-      history: result.kept,
-      compactionSummary: nextSummary,
-    });
-    return { didCompact: true, summary: nextSummary };
-  }
-
-  /** Preview a compact without mutating (for LLM summarization of dropped turns). */
-  prepareCompact(sessionId: string, keepCount = 12) {
-    const session = this.sessions.get(sessionId);
-    if (!session) return null;
-    return compactHistory(session.history, {
-      keepCount,
-      previousSummary: session.compactionSummary,
-    });
-  }
-
   snapshot(): { sessions: AiSession[]; checkpoints: Record<string, Checkpoint[]> } {
     const checkpoints: Record<string, Checkpoint[]> = {};
     for (const [id, list] of this.checkpoints) checkpoints[id] = list.map((c) => ({ ...c }));
@@ -211,5 +172,3 @@ export class SessionRuntime {
     this.focusedId = this.list()[0]?.id ?? null;
   }
 }
-
-export type { ModelPolicy };

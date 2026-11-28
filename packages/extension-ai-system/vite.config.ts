@@ -26,6 +26,7 @@ export default defineConfig({
       entry: {
         index: path.resolve(__dirname, 'src/index.ts'),
         api: path.resolve(__dirname, 'src/api.ts'),
+        'vite-strands-plugin': path.resolve(__dirname, 'src/vite-strands-plugin.ts'),
       },
       formats: ['es'],
       fileName: (_, name) => `${name}.js`,

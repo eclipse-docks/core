@@ -122,6 +122,10 @@ registerAll({
             }
             try {
                 const folderInfo = await workspaceService.getFolderInfoForDirectory(selection);
+                if (folderInfo && !folderInfo.removable) {
+                    toastError(`"${folderInfo.name}" cannot be disconnected.`)
+                    return
+                }
                 if (folderInfo?.type === 'indexeddb') {
                     const deleteData = await confirmDialog(
                         `Also delete "${folderInfo.name}" from browser storage?\n\nIf not deleted, the folder data and blobs remain in IndexedDB.`

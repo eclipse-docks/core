@@ -2,6 +2,8 @@ import {
   COMMAND_TAG_SHELL,
   commandHasTag,
   commandRegistry,
+  describeAllCommandSchemas,
+  describeShellCommandSchemas,
   explicitWorkspacePath,
   namesWorkspaceRoot,
   resolveWorkspacePath,
@@ -12,7 +14,7 @@ import {
   type CommandPrompt,
   type ExecutionContext,
 } from '@eclipse-docks/core';
-import { parseShellLine, rejectsBackgroundPipe } from './shell-parser';
+import { parseShellLine, pendingHeredocDelimiter, rejectsBackgroundPipe } from './shell-parser';
 import { LineInput } from './line-input';
 import { terminalService } from './terminal-service';
 
@@ -198,13 +200,49 @@ function formatValue(value: unknown): string {
   return String(value);
 }
 
+/** xterm needs CR+LF; bare LF leaves the cursor mid-row on the next line. */
+function toTerminalText(value: string): string {
+  return value.replace(/\r?\n/g, '\r\n');
+}
+
+/**
+ * Soft-wrap indented description lines so continuations stay indented.
+ * Verb signature lines (no leading whitespace) are left alone.
+ */
+function wrapForTerminal(text: string, cols: number): string {
+  const width = Math.max(24, cols);
+  const lines: string[] = [];
+  for (const line of text.split('\n')) {
+    const indent = line.match(/^\s+/)?.[0];
+    if (!indent) {
+      lines.push(line);
+      continue;
+    }
+    const body = line.slice(indent.length);
+    if (!body) {
+      lines.push(line);
+      continue;
+    }
+    let remaining = body;
+    while (remaining.length > width - indent.length) {
+      const max = Math.max(8, width - indent.length);
+      let breakAt = remaining.lastIndexOf(' ', max);
+      if (breakAt <= 0) breakAt = max;
+      lines.push(indent + remaining.slice(0, breakAt).trimEnd());
+      remaining = remaining.slice(breakAt).trimStart();
+    }
+    if (remaining) lines.push(indent + remaining);
+  }
+  return lines.join('\n');
+}
+
 function formatResult(result: RunResult): string {
   if (result.error) return `\r\n\x1b[31m${result.error}\x1b[0m\r\n`;
   if (result.results.length === 0) return '';
   const last = result.results[result.results.length - 1];
   if (last == null) return '';
-  if (typeof last === 'object') return JSON.stringify(last, null, 2) + '\r\n';
-  return String(last) + '\r\n';
+  if (typeof last === 'object') return toTerminalText(JSON.stringify(last, null, 2)) + '\r\n';
+  return toTerminalText(String(last)) + '\r\n';
 }
 
 export class CommandsBackend {
@@ -215,7 +253,10 @@ export class CommandsBackend {
   private initialCwd = '';
   private readWait: ((line: string) => void) | null = null;
   private jobSequence = 0;
+  private cols = 80;
   private readonly creationOptions?: { cwd?: string };
+  /** Lines buffered while collecting a heredoc body in the REPL. */
+  private heredocBuffer: string[] | null = null;
 
   constructor(options?: { cwd?: string }) {
     this.creationOptions = options;
@@ -248,15 +289,23 @@ export class CommandsBackend {
   }
 
   async open(): Promise<void> {
-    this.emit('Shell\r\nType commands (supports &&, |, and &). cd changes the directory. cwd prints it.\r\n\r\n' + this.prompt);
+    this.emit(
+      'Shell\r\n'
+      + 'Type commands (supports &&, |, and &). cd changes the directory. cwd prints it.\r\n'
+      + 'Type help for shell verbs, or help --all for every command.\r\n\r\n'
+      + this.prompt,
+    );
   }
 
   close(): void {
     this.lineInput.reset();
     this.readWait = null;
+    this.heredocBuffer = null;
   }
 
-  setDimensions(_dimensions: { cols: number; rows: number }): void {}
+  setDimensions(dimensions: { cols: number; rows: number }): void {
+    if (dimensions.cols > 0) this.cols = dimensions.cols;
+  }
 
   handleInput(data: string): void {
     const line = this.lineInput.feed(data);
@@ -278,12 +327,46 @@ export class CommandsBackend {
   }
 
   private async runLine(line: string): Promise<void> {
+    if (this.heredocBuffer) {
+      this.heredocBuffer.push(line);
+      const pending = pendingHeredocDelimiter(this.heredocBuffer.join('\n'));
+      if (pending) {
+        this.emit('> ');
+        return;
+      }
+      const full = this.heredocBuffer.join('\n');
+      this.heredocBuffer = null;
+      await this.executeLine(full);
+      return;
+    }
+
     const trimmed = line.trim();
     if (!trimmed) {
       this.emit(this.prompt);
       return;
     }
-    const result = await runShellLine(trimmed, commandRegistry, {
+
+    if (pendingHeredocDelimiter(trimmed)) {
+      this.heredocBuffer = [trimmed];
+      this.emit('> ');
+      return;
+    }
+
+    await this.executeLine(trimmed);
+  }
+
+  private async executeLine(line: string): Promise<void> {
+    const helpLine = line.trim();
+    if (helpLine === 'help' || helpLine === 'help --all') {
+      const schemas = helpLine === 'help --all'
+        ? describeAllCommandSchemas()
+        : describeShellCommandSchemas();
+      this.emit(toTerminalText(wrapForTerminal(schemas, this.cols)) + '\r\n');
+      this.emit(this.prompt);
+      return;
+    }
+
+    const result = await runShellLine(line, commandRegistry, {
       cwd: this.cwd,
       initialCwd: this.initialCwd,
       readLine: (prompt) => this.readLine(prompt),

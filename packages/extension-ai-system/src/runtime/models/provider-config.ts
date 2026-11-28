@@ -20,7 +20,10 @@ export interface ProviderPreset {
   catalog: ProviderModelChoice[];
 }
 
-/** Always available, even before a plugin provider is activated. */
+/**
+ * Always available in the settings ID picker (even before a plugin activates).
+ * Base URLs are the providers' documented OpenAI-compatible roots (`…/v1` or equivalent).
+ */
 export const BUILTIN_PROVIDER_PRESETS: readonly ProviderPreset[] = [
   {
     id: 'openai',
@@ -38,7 +41,100 @@ export const BUILTIN_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     requiresApiKey: false,
     catalog: [],
   },
+  {
+    id: 'cerebras',
+    label: 'Cerebras',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    models: 'llama-3.3-70b',
+    requiresApiKey: true,
+    catalog: [],
+  },
+  {
+    id: 'groq',
+    label: 'Groq',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    models: 'llama-3.3-70b-versatile',
+    requiresApiKey: true,
+    catalog: [],
+  },
+  {
+    id: 'mistral',
+    label: 'Mistral',
+    // Dedicated OpenAI-compatible base (native Mistral API is /v1 without /openai).
+    baseUrl: 'https://api.mistral.ai/openai/v1',
+    models: 'mistral-small-latest',
+    requiresApiKey: true,
+    catalog: [],
+  },
+  {
+    id: 'grok',
+    label: 'Grok (xAI)',
+    baseUrl: 'https://api.x.ai/v1',
+    models: 'grok-4.7',
+    requiresApiKey: true,
+    catalog: [],
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    // Docs also accept https://api.deepseek.com (identical); /v1 matches our `/models` fetch.
+    baseUrl: 'https://api.deepseek.com/v1',
+    models: 'deepseek-flash',
+    requiresApiKey: true,
+    catalog: [],
+  },
+  {
+    id: 'gemini',
+    label: 'Gemini (OpenAI compat)',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    models: 'gemini-2.5-flash',
+    requiresApiKey: true,
+    catalog: [],
+  },
+  {
+    id: 'together',
+    label: 'Together AI',
+    baseUrl: 'https://api.together.ai/v1',
+    models: 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    requiresApiKey: true,
+    catalog: [],
+  },
+  {
+    id: 'fireworks',
+    label: 'Fireworks',
+    baseUrl: 'https://api.fireworks.ai/inference/v1',
+    models: 'accounts/fireworks/models/llama-v3p3-70b-instruct',
+    requiresApiKey: true,
+    catalog: [],
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    models: 'openai/gpt-4o-mini',
+    requiresApiKey: true,
+    catalog: [],
+  },
+  {
+    id: 'nebius',
+    label: 'Nebius Token Factory',
+    baseUrl: 'https://api.tokenfactory.nebius.com/v1',
+    models: 'deepseek-ai/DeepSeek-R1-0528',
+    requiresApiKey: true,
+    catalog: [],
+  },
+  {
+    id: 'deepinfra',
+    label: 'DeepInfra',
+    baseUrl: 'https://api.deepinfra.com/v1/openai',
+    models: 'meta-llama/Meta-Llama-3.1-8B-Instruct',
+    requiresApiKey: true,
+    catalog: [],
+  },
 ];
+
+/** Rows created for a fresh settings store (presets stay available in the ID picker). */
+const DEFAULT_PROVIDER_IDS = ['openai', 'ollama'] as const;
 
 export function providerConfigFromPreset(preset: ProviderPreset): ProviderConfig {
   return {
@@ -126,9 +222,12 @@ export interface ProvidersSettings {
 export const PROVIDERS_PERSIST_KEY = 'ai/v1/providers';
 
 export function defaultProvidersSettings(): ProvidersSettings {
+  const defaults = BUILTIN_PROVIDER_PRESETS.filter((preset) =>
+    (DEFAULT_PROVIDER_IDS as readonly string[]).includes(preset.id),
+  );
   return {
-    defaultProviderId: BUILTIN_PROVIDER_PRESETS[0]?.id ?? '',
-    providers: BUILTIN_PROVIDER_PRESETS.map(providerConfigFromPreset),
+    defaultProviderId: defaults[0]?.id ?? '',
+    providers: defaults.map(providerConfigFromPreset),
   };
 }
 
@@ -137,6 +236,25 @@ export function parseModelIds(models: string): string[] {
     .split(',')
     .map((m) => m.trim())
     .filter(Boolean);
+}
+
+/**
+ * Pick an unused provider id. Re-selecting a built-in preset (e.g. OpenAI) while one row
+ * already uses that id yields `openai-2`, so multiple OpenAI-compatible endpoints can coexist.
+ */
+export function uniqueProviderId(
+  desired: string,
+  existing: Iterable<string>,
+  options: { exclude?: string } = {},
+): string {
+  const base = desired.trim() || 'provider';
+  const taken = new Set(
+    [...existing].map((id) => id.trim()).filter((id) => id && id !== options.exclude),
+  );
+  if (!taken.has(base)) return base;
+  let n = 2;
+  while (taken.has(`${base}-${n}`)) n += 1;
+  return `${base}-${n}`;
 }
 
 /** Model refs (`providerId/modelId`) the user enabled in AI Settings. */
@@ -178,14 +296,20 @@ export function catalogFromSettings(settings: ProvidersSettings): ModelCatalogEn
 }
 
 export function normalizeProvidersSettings(raw: ProvidersSettings): ProvidersSettings {
-  const providers = raw.providers.map((p) => ({
-    id: p.id.trim(),
-    baseUrl: p.baseUrl.trim(),
-    apiKey: p.apiKey ?? '',
-    models: p.models ?? '',
-    enabled: p.enabled !== false,
-    ...(p.extra && Object.keys(p.extra).length ? { extra: { ...p.extra } } : {}),
-  }));
+  const seen = new Set<string>();
+  const providers = raw.providers.map((p) => {
+    const trimmed = p.id.trim();
+    const id = trimmed ? uniqueProviderId(trimmed, seen) : '';
+    if (id) seen.add(id);
+    return {
+      id,
+      baseUrl: p.baseUrl.trim(),
+      apiKey: p.apiKey ?? '',
+      models: p.models ?? '',
+      enabled: p.enabled !== false,
+      ...(p.extra && Object.keys(p.extra).length ? { extra: { ...p.extra } } : {}),
+    };
+  });
   const defaultProviderId =
     providers.find((p) => p.id === raw.defaultProviderId)?.id ?? providers.find((p) => p.enabled)?.id ?? '';
   return { defaultProviderId, providers };

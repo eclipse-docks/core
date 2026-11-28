@@ -13,7 +13,12 @@ vi.mock('../../src/core/toast', () => ({
   toastError: vi.fn(),
   toastInfo: vi.fn(),
 }));
-import { COMMAND_TAG_SHELL, commandRegistry, describeShellCommands } from '../../src/core/commandregistry';
+import {
+  COMMAND_TAG_SHELL,
+  commandRegistry,
+  describeShellCommandSchemas,
+  describeShellCommands,
+} from '../../src/core/commandregistry';
 import { File, getInMemoryRoot } from '../../src/core/filesys';
 import { askChoice, askText, askYes } from '../../src/commands/prompt';
 import '../../src/commands/cat';
@@ -34,11 +39,21 @@ const READ_ONLY = ['ls', 'cat', 'head', 'tail', 'wc', 'exists', 'cwd', 'cd'];
 const READ_WRITE = ['mkdir', 'mv', 'rm', 'touch', 'wget'];
 
 describe('shell verb registration', () => {
-  it('lists positional parameters in the order a shell line fills them', () => {
+  it('keeps the shell description short and puts schemas behind --commands', () => {
     const catalog = describeShellCommands();
     expect(catalog).toContain('Positional arguments fill parameters in the order shown');
-    expect(catalog).toContain('head (r) path [lines:number]:');
-    expect(catalog).toContain('ls (r) [path] [recursive:boolean]:');
+    expect(catalog).toContain("name=<<'EOF'");
+    expect(catalog).toContain('heredoc');
+    expect(catalog).toContain('Run --commands');
+    expect(catalog).toContain('Commands:');
+    expect(catalog).toContain('head');
+    expect(catalog).toContain('ls');
+    expect(catalog).not.toContain('head (r) path [lines:number]:');
+    expect(catalog).not.toContain('ls (r) [path] [recursive:boolean]:');
+
+    const schemas = describeShellCommandSchemas();
+    expect(schemas).toContain('head (r) path [lines:number]\n  ');
+    expect(schemas).toContain('ls (r) [path] [recursive:boolean]\n  ');
   });
 
   it('tags filesystem verbs and leaves shell itself unregistered in core', () => {

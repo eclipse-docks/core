@@ -24,13 +24,6 @@ export function parseSkillMarkdown(raw: string): AgentSkill {
   };
 }
 
-/** Short ambient prompt block (uses skill description). */
-export function formatSkillForPrompt(skill: AgentSkill): string {
-  const description = skill.description.trim();
-  if (!description) return skill.body.trim();
-  return description;
-}
-
 function readFrontmatterString(front: string, key: string): string {
   const folded = front.match(new RegExp(`^${key}:\\s*>-\\s*\\r?\\n((?:[ \\t]+.*\\r?\\n?)*)`, 'm'));
   if (folded?.[1]) {

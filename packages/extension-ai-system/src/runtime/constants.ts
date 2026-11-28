@@ -16,6 +16,15 @@ export const BUILD_PLAN_COMMAND = 'build_plan';
 /** Tool that writes `plan-<description>.plan.md` during plan mode. */
 export const CREATE_PLAN_TOOL = 'create_plan';
 
+/** Workspace folder type (and IndexedDB root id) of the store holding chat sessions and memory. */
+export const AI_SESSIONS_FOLDER_TYPE = 'ai-sessions';
+
+/** Display name / composite root path segment for the AI Sessions workspace folder. */
+export const AI_SESSIONS_ROOT_NAME = 'AI Sessions';
+
+/** Per-session folder that holds published attachment files. */
+export const AI_SESSIONS_ATTACHMENTS_DIR = 'attachments';
+
 /** Event-bus topics for the AI runtime. */
 export const TOPIC = {
   sessionChanged: 'ai/session/changed',
@@ -28,4 +37,5 @@ export const TOPIC = {
   checkpoint: 'ai/checkpoint',
   providersChanged: 'ai/providers/changed',
   approvalModeChanged: 'ai/approval-mode/changed',
+  memoryEnabledChanged: 'ai/memory-enabled/changed',
 } as const;

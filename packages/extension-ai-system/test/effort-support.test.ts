@@ -43,7 +43,7 @@ describe('ModelRouter effort + tools', () => {
     await loadModelsCatalog();
   }, 30_000);
 
-  it('omits reasoning_effort for gpt-5-mini when tools are required', () => {
+  it('keeps the requested effort even when tools are required (chat remaps later)', () => {
     const router = new ModelRouter();
     router.setCatalog([
       {
@@ -55,33 +55,18 @@ describe('ModelRouter effort + tools', () => {
       },
     ]);
 
-    const resolved = router.resolve(
+    const withTools = router.resolve(
       { role: 'build', requireTools: true },
       { mode: 'manual', model: 'openai/gpt-5-mini', effort: 'medium' },
     );
+    expect(withTools.effort).toBe('medium');
+    expect(withTools.providerOptions).toEqual({ reasoning_effort: 'medium' });
 
-    expect(resolved.effort).toBe('none');
-    expect(resolved.providerOptions).toEqual({ reasoning_effort: 'none' });
-  });
-
-  it('sends reasoning_effort for gpt-5-mini when tools are not required', () => {
-    const router = new ModelRouter();
-    router.setCatalog([
-      {
-        id: 'openai/gpt-5-mini',
-        providerId: 'openai',
-        tier: 'standard',
-        strengths: ['code'],
-        effort: detectEffortCapability('openai/gpt-5-mini'),
-      },
-    ]);
-
-    const resolved = router.resolve(
+    const withoutTools = router.resolve(
       { role: 'plan', requireTools: false },
       { mode: 'manual', model: 'openai/gpt-5-mini', effort: 'medium' },
     );
-
-    expect(resolved.effort).toBe('medium');
-    expect(resolved.providerOptions).toEqual({ reasoning_effort: 'medium' });
+    expect(withoutTools.effort).toBe('medium');
+    expect(withoutTools.providerOptions).toEqual({ reasoning_effort: 'medium' });
   });
 });

@@ -542,6 +542,7 @@ export function resetInMemoryRootForTests(): void {
 workspaceService.registerContribution({
     type: IN_MEMORY_CONTRIBUTION_TYPE,
     name: 'memory',
+    singleton: true,
 
     canHandle(input: any): boolean {
         return Boolean(

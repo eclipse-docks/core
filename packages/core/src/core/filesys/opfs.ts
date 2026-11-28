@@ -58,6 +58,7 @@ export class OPFSRootDirectory extends Directory {
 workspaceService.registerContribution({
     type: 'opfs',
     name: 'opfs',
+    singleton: true,
 
     canHandle(input: any): boolean {
         return input && typeof input === 'object' && input.opfs === true;

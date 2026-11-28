@@ -200,7 +200,6 @@ export class DocksAiView extends DocksPart {
     }
 
     .msg {
-      position: relative;
       display: flex;
       flex-direction: column;
       gap: var(--wa-space-2xs);
@@ -222,30 +221,15 @@ export class DocksAiView extends DocksPart {
     }
 
     .msg-meta {
-      position: absolute;
-      right: var(--wa-space-2xs);
-      bottom: var(--wa-space-2xs);
-      z-index: 1;
       display: flex;
       gap: var(--wa-space-2xs);
       align-items: center;
       flex-wrap: wrap;
-      justify-content: flex-end;
-      max-width: calc(100% - var(--wa-space-s));
-      padding: var(--wa-space-3xs) var(--wa-space-2xs);
-      border-radius: var(--wa-border-radius-m);
-      background: color-mix(in srgb, var(--wa-color-surface-default) 88%, transparent);
-      font-size: var(--wa-font-size-xs);
       color: var(--wa-color-text-quiet);
-      opacity: 0;
-      pointer-events: none;
-      transition: opacity var(--wa-transition-fast, 120ms) ease;
     }
 
-    .msg:hover .msg-meta,
-    .msg:focus-within .msg-meta {
-      opacity: 1;
-      pointer-events: auto;
+    .msg.user .msg-meta {
+      justify-content: flex-end;
     }
 
     .bubble {
@@ -713,10 +697,6 @@ export class DocksAiView extends DocksPart {
       overflow-x: auto;
     }
 
-    wa-details {
-      font-size: var(--wa-font-size-s);
-    }
-
     wa-details.msg-details {
       width: 100%;
       font-size: var(--wa-font-size-s);
@@ -730,13 +710,18 @@ export class DocksAiView extends DocksPart {
 
     wa-details.msg-details::part(header) {
       align-items: flex-start;
-      gap: var(--wa-space-2xs);
+      gap: 0;
       padding: 0;
+      cursor: pointer;
     }
 
     wa-details.msg-details::part(summary) {
       flex: 1;
       min-width: 0;
+    }
+
+    wa-details.msg-details::part(icon) {
+      display: none;
     }
 
     wa-details.msg-details::part(content) {
@@ -754,9 +739,7 @@ export class DocksAiView extends DocksPart {
       display: flex;
       flex-direction: column;
       gap: var(--wa-space-s);
-      margin-inline-start: var(--wa-space-l);
-      padding-inline-start: var(--wa-space-m);
-      border-inline-start: var(--wa-border-width-s) solid var(--wa-color-border-normal);
+      width: 100%;
     }
 
     .tool-heading {
@@ -765,17 +748,23 @@ export class DocksAiView extends DocksPart {
       margin-bottom: var(--wa-space-2xs);
     }
 
-    .tool-row {
-      display: flex;
-      align-items: center;
-      gap: var(--wa-space-2xs);
-      flex-wrap: wrap;
+    button.tool-heading {
+      display: inline;
+      margin: 0 0 var(--wa-space-2xs);
+      padding: 0;
+      border: 0;
+      background: transparent;
+      font: inherit;
+      font-size: var(--wa-font-size-xs);
+      color: var(--wa-color-text-quiet);
+      text-align: start;
+      cursor: pointer;
     }
 
-    .tool-row .tool-heading {
-      margin-bottom: 0;
-      flex: 1;
-      min-width: 0;
+    button.tool-heading:hover,
+    button.tool-heading:focus-visible {
+      color: var(--wa-color-text-normal);
+      text-decoration: underline;
     }
 
     .shell-session {
@@ -789,7 +778,8 @@ export class DocksAiView extends DocksPart {
       font-family: var(--wa-font-family-code, ui-monospace, monospace);
       font-size: var(--wa-font-size-xs);
       color: var(--wa-color-text-quiet);
-      white-space: pre-wrap;
+      white-space: pre;
+      overflow: hidden;
     }
 
     .tool-detail-body {
@@ -831,6 +821,7 @@ export class DocksAiView extends DocksPart {
   @state() private manualModel = '';
   @state() private manualEffort: EffortLevel | 'auto' = 'auto';
   @state() private approvalMode: ToolApprovalMode = 'auto_safe';
+  @state() private memoryEnabled = false;
   @state() private modelIds: string[] = [];
   @state() private streamingParts: MessagePart[] = [];
   /** Latest WebLLM-style load report for the in-flight turn. */
@@ -865,9 +856,12 @@ export class DocksAiView extends DocksPart {
     this.syncSessions();
     this.syncModels();
     this.approvalMode = aiRuntime.getApprovalMode();
+    this.memoryEnabled = aiRuntime.getMemoryEnabled();
     void aiRuntime.whenReady().then(() => {
       this.syncSessions();
       this.restoreRoutingFromRuntime();
+      this.approvalMode = aiRuntime.getApprovalMode();
+      this.memoryEnabled = aiRuntime.getMemoryEnabled();
       this.scheduleScrollToBottom();
     });
     this.unsubs.push(
@@ -878,6 +872,9 @@ export class DocksAiView extends DocksPart {
       subscribe(TOPIC.providersChanged, () => this.onProvidersChanged()),
       subscribe(TOPIC.approvalModeChanged, (mode) => {
         this.approvalMode = mode as ToolApprovalMode;
+      }),
+      subscribe(TOPIC.memoryEnabledChanged, (enabled) => {
+        this.memoryEnabled = Boolean(enabled);
       }),
       subscribe(TOPIC.permissionAsked, (payload) => {
         this.pendingPermission = payload as PermissionRequest;
@@ -1111,12 +1108,6 @@ export class DocksAiView extends DocksPart {
 
   private contextUsage(): ContextUsage {
     return estimateSessionContextUsage(this.focusedSession(), this.activeModelRef());
-  }
-
-  private async compactFocused(): Promise<void> {
-    if (!this.focusedId) return;
-    await aiRuntime.compactSession(this.focusedId);
-    this.syncSessions();
   }
 
   private onRouterSelect(value: string): void {
@@ -1665,9 +1656,7 @@ export class DocksAiView extends DocksPart {
         title="Checkpoint"
         @click=${() => {
           if (!this.focusedId) return;
-          aiRuntime.sessions.checkpoint(this.focusedId);
-          this.syncSessions();
-          aiRuntime.commitSessions();
+          void aiRuntime.checkpoint(this.focusedId).then(() => this.syncSessions());
         }}
       >
         <wa-icon name="floppy-disk" label="Checkpoint"></wa-icon>
@@ -1692,7 +1681,6 @@ export class DocksAiView extends DocksPart {
 
   private renderContextDropdown() {
     const usage = this.contextUsage();
-    const canCompact = (this.focusedSession()?.history.length ?? 0) > 12;
     const percentLabel = formatContextPercent(usage.percent);
     const title = `Context window ${percentLabel} · ~${formatTokenCount(usage.used)} / ${formatTokenCount(usage.limit)}`;
     const meterValue = Math.min(100, Math.max(usage.percent, usage.used > 0 ? 1 : 0));
@@ -1749,7 +1737,7 @@ export class DocksAiView extends DocksPart {
           </div>
           <div
             class="context-io"
-            title="Sum of provider-reported tokens across every model request in this chat. Each tool-loop call re-sends the prompt, so API input grows much faster than the context window fill."
+            title="Provider-reported tokens for this chat. Input includes the system prompt and every tool schema on each model call — usually much larger than the chat-text estimate above."
           >
             <div class="context-io-heading">API usage (this chat)</div>
             <div class="context-io-item">
@@ -1760,18 +1748,6 @@ export class DocksAiView extends DocksPart {
               <span>Output</span>
               <strong>${usage.outputTokens ? formatTokenCount(usage.outputTokens) : '—'}</strong>
             </div>
-          </div>
-          <div class="context-footer">
-            <wa-button
-              size="s"
-              variant=${usage.level === 'critical' ? 'danger' : 'neutral'}
-              appearance=${canCompact ? 'filled' : 'outlined'}
-              ?disabled=${!canCompact || this.busy}
-              @click=${() => this.compactFocused()}
-            >
-              <wa-icon slot="start" name="arrows-down-to-line"></wa-icon>
-              Compact conversation
-            </wa-button>
           </div>
         </div>
       </wa-dropdown>
@@ -2081,6 +2057,10 @@ export class DocksAiView extends DocksPart {
       }
       return;
     }
+    if (value === 'memory:toggle') {
+      aiRuntime.setMemoryEnabled(!this.memoryEnabled);
+      return;
+    }
     if (value.startsWith('effort:')) {
       this.manualEffort = (value.slice(7) as EffortLevel | 'auto') || 'auto';
       this.applyPolicy();
@@ -2236,6 +2216,16 @@ export class DocksAiView extends DocksPart {
           `,
         )}
         <wa-divider></wa-divider>
+        <h3>Memory</h3>
+        <wa-dropdown-item
+          value="memory:toggle"
+          type="checkbox"
+          .checked=${this.memoryEnabled}
+        >
+          Enable memory
+          <span slot="details">Use standing instructions across chats</span>
+        </wa-dropdown-item>
+        <wa-divider></wa-divider>
         <wa-dropdown-item value="settings">
           <wa-icon slot="icon" name="sliders"></wa-icon>
           Settings…
@@ -2301,13 +2291,6 @@ export class DocksAiView extends DocksPart {
         ? nothing
         : html`<div class="bubble">${technicalSummary(techParts)}</div>`;
 
-    const summary = html`
-      <div slot="summary" class="msg-summary">
-        ${opts.streaming ? this.renderStreamingStatus() : nothing}
-        ${summaryBubble}
-      </div>
-    `;
-
     if (!techParts.length) {
       return html`
         <div class="msg assistant">
@@ -2321,7 +2304,10 @@ export class DocksAiView extends DocksPart {
     return html`
       <div class="msg assistant">
         <wa-details class="msg-details" appearance="plain" ?open=${open}>
-          ${summary}
+          <div slot="summary" class="msg-summary">
+            ${opts.streaming ? this.renderStreamingStatus() : nothing}
+            ${summaryBubble}
+          </div>
           <div class="msg-tech">${this.renderTechnicalParts(techParts)}</div>
         </wa-details>
         ${message.id !== 'streaming' ? this.renderMessageMeta(message) : nothing}
@@ -2355,14 +2341,19 @@ export class DocksAiView extends DocksPart {
     const timeLabel = formatMessageTime(message.createdAt);
     return html`
       <div class="msg-meta">
-        <wa-tag size="s" appearance="outlined" title=${new Date(message.createdAt).toLocaleString()}>
+        <wa-tag
+          size="xs"
+          appearance="filled"
+          variant="neutral"
+          title=${new Date(message.createdAt).toLocaleString()}
+        >
           ${timeLabel}
         </wa-tag>
         ${message.routedModel
-          ? html`<wa-tag size="s" appearance="outlined">${message.routedModel}</wa-tag>`
+          ? html`<wa-tag size="xs" appearance="filled" variant="neutral">${message.routedModel}</wa-tag>`
           : nothing}
         ${message.effort
-          ? html`<wa-tag size="s" appearance="outlined">${message.effort}</wa-tag>`
+          ? html`<wa-tag size="xs" appearance="filled" variant="neutral">${message.effort}</wa-tag>`
           : nothing}
       </div>
     `;
@@ -2410,19 +2401,13 @@ export class DocksAiView extends DocksPart {
     const heading = `shell · ${status}${duration ? ` · ${duration}ms` : ''}`;
     return html`
       <div class="shell-session">
-        <div class="tool-row">
-          <div class="tool-heading">${heading}</div>
-          <wa-button
-            size="s"
-            appearance="plain"
-            variant="neutral"
-            @click=${() => this.openShellDetail(parts)}
-          >
-            Details
-          </wa-button>
-        </div>
+        <button type="button" class="tool-heading" @click=${() => this.openShellDetail(parts)}>
+          ${heading}
+        </button>
         ${commands.length
-          ? html`<pre class="shell-commands">${commands.map((command) => `$ ${command}`).join('\n')}</pre>`
+          ? html`<pre class="shell-commands">${commands
+              .map((command) => `$ ${previewShellCommand(command)}`)
+              .join('\n')}</pre>`
           : nothing}
       </div>
     `;
@@ -2453,22 +2438,13 @@ export class DocksAiView extends DocksPart {
     if (part.type === 'tool') {
       const heading = `${part.name} · ${part.status}${part.durationMs != null ? ` · ${part.durationMs}ms` : ''}`;
       const hasDetail = part.args != null || part.result != null || part.status === 'error';
+      if (!hasDetail) {
+        return html`<div class="tool-heading">${heading}</div>`;
+      }
       return html`
-        <div class="tool-row">
-          <div class="tool-heading">${heading}</div>
-          ${hasDetail
-            ? html`
-                <wa-button
-                  size="s"
-                  appearance="plain"
-                  variant="neutral"
-                  @click=${() => this.openToolDetail(part)}
-                >
-                  Details
-                </wa-button>
-              `
-            : nothing}
-        </div>
+        <button type="button" class="tool-heading" @click=${() => this.openToolDetail(part)}>
+          ${heading}
+        </button>
       `;
     }
     if (part.type === 'step') {
@@ -2573,6 +2549,14 @@ function shellCommandLines(args: unknown): string[] {
   }
   const script = typeof record.line === 'string' ? record.line : typeof record.command === 'string' ? record.command : '';
   return script.split(/\r?\n/).map((command) => command.trim()).filter(Boolean);
+}
+
+const SHELL_COMMAND_PREVIEW_CHARS = 32;
+
+function previewShellCommand(command: string, max = SHELL_COMMAND_PREVIEW_CHARS): string {
+  const flat = command.replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  return `${flat.slice(0, max)}…`;
 }
 
 function technicalSummary(parts: MessagePart[]): string {

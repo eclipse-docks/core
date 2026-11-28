@@ -6,8 +6,10 @@ import type { Plugin, ResolvedConfig } from 'vite';
 import {
   collectTransitiveExtensionPackages,
   listExtensionSideEffectPackages,
+  loadExtensionAutoVitePlugins,
   prependExtensionSideEffectImport,
   resolveDepVersionsPlugin,
+  resolveExtensionAutoViteModuleUrl,
   resolveExtensionSideEffectPackages,
   resolvePackageInfo,
   resolveDependencyInfo,
@@ -566,6 +568,63 @@ describe('resolveDepVersionsPlugin extension side-effects', () => {
       const plugin = resolveDepVersionsPlugin() as Plugin;
       runConfigResolved(plugin, root);
       expect(runMainTsTransform(mainTs, plugin)).toBeNull();
+    });
+  });
+});
+
+describe('extension autoVitePlugin discovery', () => {
+  it('resolves the vite module URL when eclipseDocks.autoVitePlugin is set', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'resolve-deps-autovite-'));
+    try {
+      writeFileSync(
+        path.join(root, 'package.json'),
+        JSON.stringify({
+          name: 't',
+          version: '1.0.0',
+          dependencies: { '@eclipse-docks/extension-ai-system': '*' },
+        }),
+      );
+      const pkgDir = path.join(root, 'node_modules', '@eclipse-docks', 'extension-ai-system');
+      mkdirSync(pkgDir, { recursive: true });
+      writeFileSync(
+        path.join(pkgDir, 'package.json'),
+        JSON.stringify({
+          name: '@eclipse-docks/extension-ai-system',
+          eclipseDocks: { autoVitePlugin: true },
+          exports: {
+            './vite': { import: './dist/vite-plugin.js' },
+          },
+        }),
+      );
+      mkdirSync(path.join(pkgDir, 'dist'), { recursive: true });
+      writeFileSync(
+        path.join(pkgDir, 'dist', 'vite-plugin.js'),
+        'export function autoVitePlugin() { return { name: "stub" }; }\n',
+      );
+
+      expect(resolveExtensionAutoViteModuleUrl(root, '@eclipse-docks/extension-ai-system')).toMatch(
+        /vite-plugin\.js$/,
+      );
+      const plugins = await loadExtensionAutoVitePlugins(root);
+      expect(plugins).toHaveLength(1);
+      expect(plugins[0]?.name).toBe('stub');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('skips packages without eclipseDocks.autoVitePlugin', () => {
+    withTempPackageJson({ '@eclipse-docks/extension-pwa': '*' }, (root) => {
+      const pkgDir = path.join(root, 'node_modules', '@eclipse-docks', 'extension-pwa');
+      mkdirSync(pkgDir, { recursive: true });
+      writeFileSync(
+        path.join(pkgDir, 'package.json'),
+        JSON.stringify({
+          name: '@eclipse-docks/extension-pwa',
+          exports: { './vite': { import: './dist/vite.js' } },
+        }),
+      );
+      expect(resolveExtensionAutoViteModuleUrl(root, '@eclipse-docks/extension-pwa')).toBeNull();
     });
   });
 });

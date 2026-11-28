@@ -573,6 +573,11 @@ export class IDBRootDirectory extends IDBDirectoryResource {
     }
 }
 
+/** Creates a root over a fixed id in the shared workspace database, independent of the mounted folders. */
+export function createIndexedDbRoot(name: string, rootId: string): Directory {
+    return new IDBRootDirectory(name, rootId);
+}
+
 function generateRootId(): string {
     return typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()

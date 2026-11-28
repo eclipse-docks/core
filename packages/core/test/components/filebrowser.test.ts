@@ -159,6 +159,7 @@ describe('docks-filebrowser', () => {
       name: 'n',
       type: 't',
       backendName: 'test-backend',
+      removable: true,
     });
     isInWorkspaceSpy = vi.spyOn(workspaceService, 'isResourceInCurrentWorkspace').mockResolvedValue(true);
     executeSpy = vi.spyOn(commandRegistry, 'execute').mockResolvedValue(undefined);

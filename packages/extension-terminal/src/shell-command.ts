@@ -1,5 +1,6 @@
 import {
   commandRegistry,
+  describeShellCommandSchemas,
   describeShellCommands,
   registerAll,
   type ExecutionContext,
@@ -14,7 +15,7 @@ registerAll({
     parameters: [
       {
         name: 'line',
-        description: 'Shell line. && sequences, | passes the previous result, & does not wait. Any command id is allowed.',
+        description: 'Shell line. && sequences, | passes the previous result, & does not wait. Any command id is allowed. Pass --commands for verb schemas.',
         required: false,
       },
       {
@@ -29,6 +30,14 @@ registerAll({
       const line = context.params?.line;
       if (typeof line !== 'string' || !line.trim()) {
         return describeShellCommands();
+      }
+      const trimmed = line.trim();
+      // Agents already receive non-shell commands as tools; --all is interactive-shell only.
+      if (trimmed === 'help --all' || trimmed === '--commands --all') {
+        return 'help --all is only available in the interactive shell. Use --commands for shell verb schemas; other commands are already tools.';
+      }
+      if (trimmed === '--commands' || trimmed === 'help') {
+        return describeShellCommandSchemas();
       }
       const cwd = typeof context.params?.cwd === 'string'
         ? context.params.cwd

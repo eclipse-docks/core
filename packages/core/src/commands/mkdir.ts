@@ -65,6 +65,7 @@ registerAll({
             {
                 name: "ask",
                 description: "whether to prompt the user for the folder path",
+                type: "boolean",
                 required: false
             }
         ],
@@ -78,7 +79,7 @@ registerAll({
     handler: {
         execute: async (context: any) => {
             const params = context.params;
-            const ask = params?.ask;
+            const ask = params?.ask === true;
             let path = params?.path as string | undefined | null;
             const defaultPath = await getDefaultFolderPath(resolveSelectionBasePath());
             if (!defaultPath) return;

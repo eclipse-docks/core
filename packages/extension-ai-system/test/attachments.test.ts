@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  attachmentFilePayload,
+  decodeDataUrl,
   formatAttachmentRefForModel,
   IMAGE_PRESENT_KEY,
   MAX_ATTACHMENT_CHARS,
@@ -10,9 +12,6 @@ import {
   toSessionAttachment,
   userContentFromParts,
 } from '../src/runtime/attachments/attachments';
-import { historyToProviderMessages } from '../src/runtime/specialists/loop';
-import type { ChatMessage } from '../src/runtime/types';
-
 describe('attachments', () => {
   it('stores payloads on the session entry and publishes lightweight refs', () => {
     const stored = toSessionAttachment({
@@ -25,7 +24,7 @@ describe('attachments', () => {
 
     const withPath = {
       ...stored,
-      path: `in-memory://sess-1/${stored.id}-main.ts`,
+      path: `AI Sessions/sess-1/attachments/${stored.id}-main.ts`,
     };
     const ref = toFileRefPart(withPath);
     expect(ref.type).toBe('file');
@@ -53,7 +52,7 @@ describe('attachments', () => {
       kind: 'text',
       text: 'const a = 1;',
     });
-    const withPath = { ...stored, path: `in-memory://sess-1/${stored.id}-a.ts` };
+    const withPath = { ...stored, path: `AI Sessions/sess-1/attachments/${stored.id}-a.ts` };
     const content = userContentFromParts([
       { type: 'text', text: 'Please review' },
       toFileRefPart(withPath),
@@ -81,6 +80,25 @@ describe('attachments', () => {
     expect(content as string).not.toContain('data:image');
   });
 
+  it('decodes data URLs to binary file payloads for the sessions folder', () => {
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const dataUrl = `data:image/png;base64,${btoa(String.fromCharCode(...pngBytes))}`;
+    const decoded = decodeDataUrl(dataUrl);
+    expect(decoded?.mime).toBe('image/png');
+    expect(decoded?.bytes).toEqual(pngBytes);
+
+    const stored = toSessionAttachment({
+      name: 'shot.png',
+      kind: 'image',
+      mime: 'image/png',
+      dataUrl,
+    });
+    const payload = attachmentFilePayload(stored);
+    expect(payload.mime).toBe('image/png');
+    expect(payload.bytes).toEqual(pngBytes);
+    expect(new TextDecoder().decode(payload.bytes).startsWith('data:')).toBe(false);
+  });
+
   it('reads text and presents images via attachment helpers', () => {
     const text = toSessionAttachment({ name: 'a.ts', text: 'hello world' });
     const textRead = readTextAttachment(text, { limit: 5 });
@@ -101,26 +119,6 @@ describe('attachments', () => {
       expect(imageRead.output[IMAGE_PRESENT_KEY]).toBe(true);
       expect(imageRead.output.dataUrl).toContain('data:image/jpeg');
     }
-  });
-
-  it('keeps historyToProviderMessages free of attachment payloads', () => {
-    const stored = toSessionAttachment({
-      name: 'bug.ts',
-      kind: 'text',
-      text: 'secret payload',
-    });
-    const history: ChatMessage[] = [
-      {
-        id: '1',
-        role: 'user',
-        createdAt: 1,
-        parts: [{ type: 'text', text: 'fix this' }, toFileRefPart(stored)],
-      },
-    ];
-    const messages = historyToProviderMessages('sys', history);
-    expect(messages).toHaveLength(2);
-    expect(messages[1]?.content).toContain('bug.ts');
-    expect(messages[1]?.content).not.toContain('secret payload');
   });
 
   it('reads browser files into prompt attachments', async () => {

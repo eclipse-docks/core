@@ -273,19 +273,43 @@ function positionalSignature(parameters: Parameter[] | undefined): string {
     return ` ${parts.join(" ")}`;
 }
 
-/** Compact catalog of shell-tagged verbs for the `shell` tool description. */
-export function describeShellCommands(): string {
-    const verbs = Object.values(commandRegistry.listCommands())
+function shellTaggedVerbs(): Command[] {
+    return Object.values(commandRegistry.listCommands())
         .filter((command) => commandHasTag(command, COMMAND_TAG_SHELL))
         .sort((a, b) => a.id.localeCompare(b.id));
-    const catalog = verbs.map((command) => {
-        const grants = command.grants?.length ? command.grants.join(", ") : "w";
-        return `${command.id} (${grants})${positionalSignature(command.parameters)}: ${command.description}`;
-    });
+}
+
+/** Short shell help for tool descriptions: usage rules and verb names only. */
+export function describeShellCommands(): string {
+    const names = shellTaggedVerbs().map((command) => command.id);
     return [
         "Run a shell line. && sequences commands, | passes the previous result as parameters, and & starts a command without waiting.",
         "Positional arguments fill parameters in the order shown. name=value sets a parameter by name.",
-        "Any registered command id may appear in the line.",
-        ...catalog,
+        "Double or single quotes protect spaces and && | & inside a value.",
+        "Multi-line or awkward text uses a heredoc parameter: name=<<'EOF' then body lines then EOF on its own line (example: touch path=a.js contents=<<'EOF').",
+        "A bare <<'EOF' fills the next positional parameter (example: touch a.js <<'EOF' sets contents).",
+        "Prefer a structured tool when one exists (for example canvas.apply_source for an open canvas).",
+        "Run --commands for each verb's parameters, grants, and description.",
+        names.length ? `Commands: ${names.join(", ")}.` : "Commands: (none registered).",
     ].join("\n");
+}
+
+function formatCommandSchemas(commands: Command[], emptyMessage: string): string {
+    const catalog = commands.map((command) => {
+        const grants = command.grants?.length ? command.grants.join(", ") : "w";
+        const head = `${command.id} (${grants})${positionalSignature(command.parameters)}`;
+        return `${head}\n  ${command.description}`;
+    });
+    return catalog.length ? catalog.join("\n") : emptyMessage;
+}
+
+/** Full shell verb schemas (for `shell --commands` / REPL `help`). Description is indented for wrap readability. */
+export function describeShellCommandSchemas(): string {
+    return formatCommandSchemas(shellTaggedVerbs(), "No shell commands registered.");
+}
+
+/** Every registered command schema. Interactive shell `help --all` only — not for AI agents. */
+export function describeAllCommandSchemas(): string {
+    const commands = Object.values(commandRegistry.listCommands()).sort((a, b) => a.id.localeCompare(b.id));
+    return formatCommandSchemas(commands, "No commands registered.");
 }

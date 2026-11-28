@@ -43,7 +43,10 @@ describe('WebMCP shell filter', () => {
 
     expect(registered.some((tool) => tool.name === 'ls')).toBe(false);
     const shell = registered.find((tool) => tool.name === 'shell');
-    expect(shell?.description).toContain('ls (r)');
+    expect(shell?.description).toContain('Commands:');
+    expect(shell?.description).toContain('ls');
+    expect(shell?.description).toContain('Run --commands');
+    expect(shell?.description).not.toContain('ls (r)');
 
     registerAll({
       command: {
@@ -60,7 +63,8 @@ describe('WebMCP shell filter', () => {
 
     expect(registered.some((tool) => tool.name === 'webmcp_shell_verb')).toBe(false);
     const refreshed = registered.find((tool) => tool.name === 'shell');
-    expect(refreshed?.description).toContain('webmcp_shell_verb (w)');
+    expect(refreshed?.description).toContain('webmcp_shell_verb');
+    expect(refreshed?.description).not.toContain('webmcp_shell_verb (w)');
     service.stop();
   });
 });

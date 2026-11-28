@@ -25,6 +25,7 @@ registerAll({
             {
                 name: "ask",
                 description: "whether to prompt the user for the file path",
+                type: "boolean",
                 required: false
             },
             {
@@ -45,7 +46,7 @@ registerAll({
             const params = context.params;
             let path = params?.path as string | undefined | null;
             const contents = params?.contents as string | undefined;
-            const ask = params?.ask;
+            const ask = params?.ask === true;
             const extension = params?.extension as string | undefined;
 
             if (ask || !path) {

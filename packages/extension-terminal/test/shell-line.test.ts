@@ -2,7 +2,7 @@ import { CommandRegistry, COMMAND_TAG_SHELL, commandRegistry, workspaceService }
 import { describe, expect, it, vi } from 'vitest';
 import { CommandsBackend, runShellLine } from '../src/commands-backend';
 import '../src/shell-command';
-import { parseShellLine, rejectsBackgroundPipe } from '../src/shell-parser';
+import { parseShellLine, pendingHeredocDelimiter, rejectsBackgroundPipe } from '../src/shell-parser';
 
 function registry(): CommandRegistry {
   return new CommandRegistry();
@@ -42,6 +42,131 @@ describe('parseShellLine', () => {
     expect(parsed[0].command.params.path).toBe('my file.txt');
     expect(rejectsBackgroundPipe('cmd & | next')).toBe(true);
     expect(rejectsBackgroundPipe('ls | head &')).toBe(false);
+  });
+
+  it('does not map leftover tokens onto ask after an unquoted touch contents', () => {
+    const commands = registry();
+    commands.registerAll({
+      command: {
+        id: 'touch',
+        name: 'touch',
+        description: 'create',
+        parameters: [
+          { name: 'path', description: 'path', required: false },
+          { name: 'contents', description: 'contents', required: false },
+          { name: 'ask', description: 'ask', type: 'boolean', required: false },
+          { name: 'extension', description: 'ext', required: false },
+        ],
+      },
+    });
+    const parsed = parseShellLine(
+      'touch /IndexedDB/app.canvas.js export default class extends CanvasView {',
+      commands,
+    );
+    expect(parsed[0].command.params).toEqual({
+      path: '/IndexedDB/app.canvas.js',
+      contents: 'export',
+    });
+    expect(parsed[0].command.params.ask).toBeUndefined();
+    expect(parsed[0].command.params.extension).toBeUndefined();
+  });
+
+  it('keeps && | & inside quotes as one segment', () => {
+    const commands = registry();
+    commands.registerAll({
+      command: {
+        id: 'touch',
+        name: 'touch',
+        description: 'create',
+        parameters: [
+          { name: 'path', description: 'path', required: false },
+          { name: 'contents', description: 'contents', required: false },
+        ],
+      },
+    });
+    const and = parseShellLine('touch app.js "hello && world"', commands);
+    expect(and).toHaveLength(1);
+    expect(and[0].command.params).toEqual({ path: 'app.js', contents: 'hello && world' });
+
+    const pipe = parseShellLine("touch app.js 'a | b'", commands);
+    expect(pipe).toHaveLength(1);
+    expect(pipe[0].command.params.contents).toBe('a | b');
+
+    expect(rejectsBackgroundPipe('echo "x & | y"')).toBe(false);
+    expect(rejectsBackgroundPipe('cmd & | next')).toBe(true);
+  });
+
+  it('binds named and bare heredoc bodies into params', () => {
+    const commands = registry();
+    commands.registerAll({
+      command: {
+        id: 'touch',
+        name: 'touch',
+        description: 'create',
+        parameters: [
+          { name: 'path', description: 'path', required: false },
+          { name: 'contents', description: 'contents', required: false },
+          { name: 'ask', description: 'ask', type: 'boolean', required: false },
+        ],
+      },
+    });
+
+    const named = parseShellLine(
+      [
+        "touch path=IndexedDB/app.canvas.js contents=<<'EOF'",
+        'import { CanvasView } from "docks/canvas";',
+        'export default class extends CanvasView {}',
+        'EOF',
+      ].join('\n'),
+      commands,
+    );
+    expect(named).toHaveLength(1);
+    expect(named[0].command.params.path).toBe('IndexedDB/app.canvas.js');
+    expect(named[0].command.params.contents).toBe(
+      'import { CanvasView } from "docks/canvas";\nexport default class extends CanvasView {}',
+    );
+
+    const bare = parseShellLine(
+      ['touch IndexedDB/app.canvas.js <<\'EOF\'', 'line1 && line2', 'EOF'].join('\n'),
+      commands,
+    );
+    expect(bare[0].command.params).toEqual({
+      path: 'IndexedDB/app.canvas.js',
+      contents: 'line1 && line2',
+    });
+
+    expect(pendingHeredocDelimiter("touch a.js <<'EOF'")).toBe('EOF');
+    expect(pendingHeredocDelimiter("touch a.js <<'EOF'\nbody\nEOF")).toBeNull();
+  });
+
+  it('keeps a chain after a closed heredoc', () => {
+    const commands = registry();
+    commands.registerAll({
+      command: {
+        id: 'touch',
+        name: 'touch',
+        description: 'create',
+        parameters: [
+          { name: 'path', description: 'path', required: false },
+          { name: 'contents', description: 'contents', required: false },
+        ],
+      },
+    });
+    commands.registerAll({
+      command: {
+        id: 'ls',
+        name: 'ls',
+        description: 'list',
+        parameters: [{ name: 'path', description: 'path', required: false }],
+      },
+    });
+    const parsed = parseShellLine(
+      ['touch a.js <<EOF', 'hello', 'EOF', '&& ls'].join('\n'),
+      commands,
+    );
+    expect(parsed.map((s) => s.command.commandId)).toEqual(['touch', 'ls']);
+    expect(parsed[0].command.params.contents).toBe('hello');
+    expect(parsed[0].operator).toBe('&&');
   });
 });
 
@@ -293,9 +418,21 @@ describe('shell command', () => {
     expect(shell.grants).toBeUndefined();
 
     const catalog = await commandRegistry.execute('shell', { params: {} });
-    expect(String(catalog)).toContain('ls (r)');
-    expect(String(catalog)).toContain('mkdir (w)');
+    expect(String(catalog)).toContain('Commands:');
+    expect(String(catalog)).toContain('ls');
+    expect(String(catalog)).toContain('mkdir');
     expect(String(catalog)).toContain('&&');
+    expect(String(catalog)).toContain('heredoc');
+    expect(String(catalog)).toContain('Run --commands');
+    expect(String(catalog)).not.toContain('ls (r)');
+
+    const schemas = await commandRegistry.execute('shell', { params: { line: '--commands' } });
+    expect(String(schemas)).toContain('ls (r)');
+    expect(String(schemas)).toContain('mkdir (w)');
+
+    const refused = await commandRegistry.execute('shell', { params: { line: 'help --all' } });
+    expect(String(refused)).toContain('interactive shell');
+    expect(String(refused)).not.toContain('shell (w)');
 
     const ran = await commandRegistry.execute('shell', {
       params: { line: 'cwd && cwd', cwd: 'src' },
@@ -315,7 +452,50 @@ describe('CommandsBackend', () => {
     expect(output).toContain('Shell');
     expect(output).toContain('cd');
     expect(output).toContain('cwd');
+    expect(output).toContain('help');
     expect(output).toContain('IndexedDB > ');
+  });
+
+  it('prints verb schemas for help', async () => {
+    const backend = new CommandsBackend({ cwd: '' });
+    backend.setDimensions({ cols: 40, rows: 24 });
+    let output = '';
+    backend.onDidWrite((data) => {
+      output += data;
+    });
+    await backend.open();
+    output = '';
+    backend.handleInput('help');
+    backend.handleInput('\r');
+    await vi.waitFor(() => {
+      expect(output).toContain('touch');
+      expect(output).toMatch(/> $/);
+    });
+    // Bare LF leaves the cursor mid-row; schemas must use CRLF.
+    expect(output.replace(/\r\n/g, '')).not.toContain('\n');
+    // Descriptions (and wraps) stay indented under the verb id.
+    expect(output).toContain('exists (r) path\r\n  ');
+    expect(output).toMatch(/\r\n {2}\S/);
+    // Default help is shell verbs only (not every registered command).
+    expect(output).not.toContain('shell (w)');
+  });
+
+  it('prints every command for help --all', async () => {
+    const backend = new CommandsBackend({ cwd: '' });
+    backend.setDimensions({ cols: 40, rows: 24 });
+    let output = '';
+    backend.onDidWrite((data) => {
+      output += data;
+    });
+    await backend.open();
+    output = '';
+    backend.handleInput('help --all');
+    backend.handleInput('\r');
+    await vi.waitFor(() => {
+      expect(output).toContain('touch');
+      expect(output).toContain('shell');
+      expect(output).toMatch(/> $/);
+    });
   });
 
   it('cd updates the prompt and the persisted working directory', async () => {
@@ -337,5 +517,27 @@ describe('CommandsBackend', () => {
       expect(output).toContain(`${name} > `);
     });
     expect(options.cwd).toBe(name);
+  });
+
+  it('collects heredoc lines in the REPL until the delimiter', async () => {
+    const backend = new CommandsBackend({ cwd: '' });
+    let output = '';
+    backend.onDidWrite((data) => {
+      output += data;
+    });
+    await backend.open();
+    backend.handleInput("touch heredoc-probe.txt <<'EOF'");
+    backend.handleInput('\r');
+    await vi.waitFor(() => {
+      expect(output).toContain('> ');
+    });
+    backend.handleInput('hello from heredoc');
+    backend.handleInput('\r');
+    backend.handleInput('EOF');
+    backend.handleInput('\r');
+    await vi.waitFor(() => {
+      expect(output).toMatch(/\/ > $/);
+    });
+    expect(output).toContain('heredoc-probe.txt');
   });
 });

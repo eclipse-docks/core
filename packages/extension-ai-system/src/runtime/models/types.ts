@@ -15,7 +15,8 @@ export interface StreamChunk {
   error?: string;
 }
 
-export interface ToolDefinition {
+/** Tool schema sent to a {@link ModelProvider} stream call. */
+export interface ProviderToolDefinition {
   name: string;
   description: string;
   parameters: Record<string, unknown>;
@@ -45,7 +46,7 @@ export interface ProviderChatMessage {
 export interface StreamParams {
   model: string;
   messages: ProviderChatMessage[];
-  tools?: ToolDefinition[];
+  tools?: ProviderToolDefinition[];
   providerOptions?: Record<string, unknown>;
   signal?: AbortSignal;
 }

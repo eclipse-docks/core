@@ -51,7 +51,7 @@ describe('tool + vision message ordering', () => {
           {
             id: 'call_a',
             name: 'workspace_read',
-            arguments: '{"path":"in-memory://sess-1/att-1-dash.png"}',
+            arguments: '{"path":"AI Sessions/sess-1/attachments/att-1-dash.png"}',
           },
           { id: 'call_b', name: 'canvas_help', arguments: '{}' },
         ],

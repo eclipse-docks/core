@@ -9,6 +9,8 @@ export {
     COMMAND_TAG_SHELL,
     commandHasTag,
     describeShellCommands,
+    describeShellCommandSchemas,
+    describeAllCommandSchemas,
 } from '../core/commandregistry';
 export { resolveWorkspacePath, explicitWorkspacePath, stripWorkspacePath, namesWorkspaceRoot } from '../commands/shell-path';
 export { askChoice, askText, askYes } from '../commands/prompt';
@@ -32,6 +34,7 @@ export {
     getInMemoryRoot,
     setInMemoryMountProjection,
     getInMemoryMountProjection,
+    createIndexedDbRoot,
 } from '../core/filesys';
 export type {
     FileContentsOptions,

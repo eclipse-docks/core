@@ -2,7 +2,8 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, it } from 'vitest';
-import { ToolBroker } from '../src/runtime/tools/broker';
+import { CREATE_PLAN_TOOL } from '../src/runtime/constants';
+import { buildToolCatalog } from '../src/runtime/tools/catalog';
 import { buildPlanPrompt, isPlanFilePath, planFileName, planWriteTarget } from '../src/runtime/tools/plan-file';
 
 describe('plan files', () => {
@@ -27,41 +28,9 @@ describe('plan files', () => {
     expect(planFileName('!!!')).toMatch(/^plan-[a-z0-9]+\.plan\.md$/);
   });
 
-  it('offers create_plan only in plan mode and still blocks other writes', async () => {
-    const broker = new ToolBroker();
-    broker.register(
-      { name: 'create_plan', description: 'plan', parameters: { type: 'object', properties: {} } },
-      async (call) => ({ id: call.id, name: call.name, ok: true, output: { path: 'plan-x.plan.md' } }),
-    );
-    broker.register(
-      { name: 'workspace_write', description: 'write', parameters: { type: 'object', properties: {} } },
-      async (call) => ({ id: call.id, name: call.name, ok: true, output: {} }),
-    );
-
-    expect(broker.listDefinitions('plan').map((tool) => tool.name)).toEqual(['create_plan']);
-    expect(broker.listDefinitions('explore').map((tool) => tool.name)).toEqual([]);
-    expect(broker.listDefinitions('build').map((tool) => tool.name)).toEqual(['workspace_write']);
-
-    const written = await broker.execute(
-      { id: '1', name: 'create_plan', arguments: {} },
-      's',
-      'plan',
-    );
-    expect(written.ok).toBe(true);
-
-    const deniedPlan = await broker.execute(
-      { id: '2', name: 'create_plan', arguments: {} },
-      's',
-      'explore',
-    );
-    expect(deniedPlan.ok).toBe(false);
-
-    const deniedWrite = await broker.execute(
-      { id: '3', name: 'workspace_write', arguments: {} },
-      's',
-      'plan',
-    );
-    expect(deniedWrite.ok).toBe(false);
-    expect(deniedWrite.error).toMatch(/denied/);
+  it('offers create_plan only in plan mode', () => {
+    expect(buildToolCatalog('plan').some((tool) => tool.name === CREATE_PLAN_TOOL)).toBe(true);
+    expect(buildToolCatalog('build').some((tool) => tool.name === CREATE_PLAN_TOOL)).toBe(false);
+    expect(buildToolCatalog('explore').some((tool) => tool.name === CREATE_PLAN_TOOL)).toBe(false);
   });
 });

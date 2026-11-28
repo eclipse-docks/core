@@ -12,9 +12,13 @@ import { css, customElement, html, property, state } from '@eclipse-docks/core/e
 import {
   aiRuntime,
   TOPIC,
+  clearBuiltinMemory,
   defaultProvidersSettings,
   fetchOpenAICompatibleModels,
+  listMemoryContributions,
   parseModelIds,
+  uniqueProviderId,
+  type MemorySearchHit,
 } from '../runtime';
 import type { ProviderConfig, ProviderPreset, ProvidersSettings, RemoteModelInfo, ToolApprovalMode } from '../runtime';
 
@@ -35,9 +39,15 @@ export class DocksAiSettingsEditor extends DocksPart {
   @state() private settings: ProvidersSettings = defaultProvidersSettings();
   @state() private presets: ProviderPreset[] = aiRuntime.listProviderPresets();
   @state() private approvalMode: ToolApprovalMode = 'auto_safe';
+  @state() private memoryEnabled = false;
   @state() private availableModels: Record<number, RemoteModelInfo[]> = {};
   @state() private loadingModels: Record<number, boolean> = {};
   @state() private modelErrors: Record<number, string> = {};
+  @state() private memoryStores: Array<{ name: string; description: string; writable: boolean }> = [];
+  @state() private builtinEntries: MemorySearchHit[] = [];
+  @state() private memoryDraft = '';
+  @state() private editingMemoryId: string | null = null;
+  @state() private editingMemoryText = '';
 
   private unsubs: string[] = [];
   private fetchControllers = new Map<number, AbortController>();
@@ -55,6 +65,9 @@ export class DocksAiSettingsEditor extends DocksPart {
       subscribe(TOPIC.approvalModeChanged, (mode) => {
         this.approvalMode = mode as ToolApprovalMode;
       }),
+      subscribe(TOPIC.memoryEnabledChanged, (enabled) => {
+        this.memoryEnabled = Boolean(enabled);
+      }),
     );
   }
 
@@ -70,6 +83,7 @@ export class DocksAiSettingsEditor extends DocksPart {
 
   private loadFromRuntime(): void {
     this.presets = aiRuntime.listProviderPresets();
+    void this.refreshMemory();
     const loaded = aiRuntime.getProvidersSettings();
     const providers = loaded.providers.map((provider) =>
       this.localPreset(provider) && (provider.baseUrl || provider.apiKey)
@@ -79,6 +93,7 @@ export class DocksAiSettingsEditor extends DocksPart {
     const stripped = providers.some((provider, index) => provider !== loaded.providers[index]);
     this.settings = stripped ? { ...loaded, providers } : loaded;
     this.approvalMode = aiRuntime.getApprovalMode();
+    this.memoryEnabled = aiRuntime.getMemoryEnabled();
     this.availableModels = {};
     this.loadingModels = {};
     this.modelErrors = {};
@@ -92,9 +107,80 @@ export class DocksAiSettingsEditor extends DocksPart {
     });
   }
 
+  private async refreshMemory(): Promise<void> {
+    const contributions = listMemoryContributions();
+    this.memoryStores = contributions.map((entry) => ({
+      name: entry.name,
+      description: entry.description,
+      writable: typeof entry.add === 'function',
+    }));
+    const builtin = contributions.find((entry) => entry.name === 'builtin');
+    this.builtinEntries = builtin?.list ? await builtin.list() : [];
+  }
+
+  private builtinStore() {
+    return listMemoryContributions().find((entry) => entry.name === 'builtin');
+  }
+
+  private async addBuiltinEntry(): Promise<void> {
+    const text = this.memoryDraft.trim();
+    if (!text) return;
+    await this.builtinStore()?.add?.(text);
+    this.memoryDraft = '';
+    await this.refreshMemory();
+    toastInfo('Instruction added');
+  }
+
+  private startEditBuiltinEntry(id: string, content: string): void {
+    this.editingMemoryId = id;
+    this.editingMemoryText = content;
+  }
+
+  private cancelEditBuiltinEntry(): void {
+    this.editingMemoryId = null;
+    this.editingMemoryText = '';
+  }
+
+  private async saveBuiltinEntry(): Promise<void> {
+    const id = this.editingMemoryId;
+    const text = this.editingMemoryText.trim();
+    if (!id || !text) return;
+    const store = this.builtinStore();
+    if (store?.update) await store.update(id, text);
+    else {
+      await store?.remove?.(id);
+      await store?.add?.(text);
+    }
+    this.cancelEditBuiltinEntry();
+    await this.refreshMemory();
+    toastInfo('Instruction updated');
+  }
+
+  private async removeBuiltinEntry(id: string): Promise<void> {
+    if (this.editingMemoryId === id) this.cancelEditBuiltinEntry();
+    await this.builtinStore()?.remove?.(id);
+    await this.refreshMemory();
+  }
+
+  private async clearBuiltin(): Promise<void> {
+    const ok = await confirmDialog(
+      'Clear all instructions? This removes every built-in memory entry. Contribution stores are unchanged.',
+    );
+    if (!ok) return;
+    this.cancelEditBuiltinEntry();
+    await clearBuiltinMemory();
+    await this.refreshMemory();
+    toastInfo('Instructions cleared');
+  }
+
   private setApprovalMode(mode: ToolApprovalMode): void {
     this.approvalMode = mode;
     aiRuntime.setApprovalMode(mode);
+  }
+
+  private setMemoryEnabled(enabled: boolean): void {
+    this.memoryEnabled = enabled;
+    aiRuntime.setMemoryEnabled(enabled);
   }
 
   private touch(next: ProvidersSettings): void {
@@ -233,24 +319,34 @@ export class DocksAiSettingsEditor extends DocksPart {
     return this.presets.find((preset) => preset.id === id);
   }
 
-  private presetOptions(currentId: string): ProviderPreset[] {
-    const taken = new Set(
-      this.settings.providers.map((provider) => provider.id).filter((id) => id && id !== currentId),
-    );
-    return this.presets.filter((preset) => !taken.has(preset.id));
+  /** All presets stay available so a second OpenAI-compatible row can reuse the OpenAI template. */
+  private presetOptions(_currentId: string): ProviderPreset[] {
+    return this.presets;
   }
 
+  /** Keep the typed id as-is; only the preset dropdown allocates `id-n` when cloning. */
   private onProviderIdInput(index: number, value: string): void {
-    const preset = this.presetFor(value.trim());
-    if (preset) {
-      this.selectPreset(index, preset.id);
-      return;
-    }
     const current = this.settings.providers[index];
     if (!current || current.id === value) return;
+    const trimmed = value.trim();
+    const preset = this.presetFor(trimmed);
+    // Typing a known preset id on an empty row still fills URL/models; never rewrite the typed id.
+    if (preset && !current.baseUrl.trim() && !parseModelIds(current.models).length) {
+      this.updateProvider(index, {
+        id: value,
+        baseUrl: preset.baseUrl,
+        apiKey: preset.requiresApiKey ? current.apiKey : '',
+        models: preset.models,
+      });
+      return;
+    }
     this.updateProvider(index, { id: value });
   }
 
+  /**
+   * Dropdown pick applies preset defaults. If that preset id is already used, allocate `id-2`
+   * (then `-3`, …). A later rename in the ID field keeps whatever the user types.
+   */
   private selectPreset(index: number, id: string): void {
     const current = this.settings.providers[index];
     if (!id || !current) return;
@@ -265,8 +361,13 @@ export class DocksAiSettingsEditor extends DocksPart {
       this.updateProvider(index, { id });
       return;
     }
+    const nextId = uniqueProviderId(
+      preset.id,
+      this.settings.providers.map((provider) => provider.id),
+      { exclude: current.id },
+    );
     this.updateProvider(index, {
-      id: preset.id,
+      id: nextId,
       baseUrl: preset.baseUrl,
       apiKey: preset.requiresApiKey ? current.apiKey : '',
       models: preset.models,
@@ -326,7 +427,10 @@ export class DocksAiSettingsEditor extends DocksPart {
           <header class="header">
             <div>
               <h2>AI Providers</h2>
-              <p class="hint">Pick a known provider or type an id, then set its base URL and save.</p>
+              <p class="hint">
+                Pick a known provider or type any id. Re-picking a preset already in use starts as
+                <code>openai-2</code> (etc.); rename the id afterward to keep your own key.
+              </p>
             </div>
             <wa-button size="s" variant="brand" appearance="filled" @click=${() => this.addProvider()}>
               <wa-icon slot="start" name="plus"></wa-icon>
@@ -359,7 +463,9 @@ export class DocksAiSettingsEditor extends DocksPart {
 
           <wa-callout variant="neutral" appearance="plain" size="s">
             <wa-icon slot="icon" name="circle-info"></wa-icon>
-            Pick a known provider or type a custom id and its base URL. Enter an API key when that provider requires one. Catalog ids become
+            Pick a known provider or type any id and its base URL. Re-picking a preset that is already used allocates
+            <code>id-2</code> initially; you can rename that id and the preferred key is kept. Duplicate ids are only
+            split on save. Enter an API key when that endpoint requires one. Catalog ids become
             <code>providerId/modelId</code> for Auto routing.
           </wa-callout>
         </section>
@@ -368,7 +474,6 @@ export class DocksAiSettingsEditor extends DocksPart {
           <header class="header">
             <div>
               <h2>Tool approvals</h2>
-              <p class="hint">How the agent handles tool confirmation — same options as GitHub Copilot.</p>
             </div>
           </header>
           <wa-radio-group
@@ -394,6 +499,162 @@ export class DocksAiSettingsEditor extends DocksPart {
               `,
             )}
           </wa-radio-group>
+        </section>
+
+        <section class="section">
+          <header class="header">
+            <div>
+              <h2>Memory</h2>
+              <p class="hint">
+                Standing instructions for the coding agent across chats (style, prefs, project rules). Off by
+                default — enable so matching notes are injected and the agent can save new ones.
+              </p>
+            </div>
+            <wa-button size="s" appearance="plain" @click=${() => void this.refreshMemory()}>
+              <wa-icon slot="start" name="arrows-rotate"></wa-icon>
+              Refresh
+            </wa-button>
+          </header>
+          <wa-switch
+            size="s"
+            ?checked=${this.memoryEnabled}
+            @change=${(e: Event) =>
+              this.setMemoryEnabled((e.target as HTMLInputElement).checked)}
+          >
+            Enable memory
+            <span slot="hint"
+              >When on, instructions below are available to the agent, and it can add more when you ask it to
+              remember something.</span
+            >
+          </wa-switch>
+
+          <div class="memory-entries">
+            <header class="header">
+              <h3>Instructions</h3>
+              ${this.builtinEntries.length
+                ? html`
+                    <wa-button size="s" appearance="plain" variant="danger" @click=${() => void this.clearBuiltin()}>
+                      Clear all
+                    </wa-button>
+                  `
+                : ''}
+            </header>
+
+            <div class="memory-compose">
+              <wa-textarea
+                size="s"
+                rows="3"
+                resize="vertical"
+                placeholder="e.g. Prefer tabs over spaces. Never invent API keys."
+                .value=${this.memoryDraft}
+                @input=${(e: Event) => {
+                  this.memoryDraft = (e.target as HTMLTextAreaElement).value;
+                }}
+              ></wa-textarea>
+              <wa-button
+                size="s"
+                variant="brand"
+                appearance="filled"
+                ?disabled=${!this.memoryDraft.trim()}
+                @click=${() => void this.addBuiltinEntry()}
+              >
+                <wa-icon slot="start" name="plus"></wa-icon>
+                Add
+              </wa-button>
+            </div>
+
+            ${this.builtinEntries.length
+              ? this.builtinEntries.map((entry) => {
+                  const id = String(entry.metadata?.id ?? '');
+                  const editing = id && this.editingMemoryId === id;
+                  return html`
+                    <div class="memory-entry ${editing ? 'is-editing' : ''}">
+                      ${editing
+                        ? html`
+                            <wa-textarea
+                              size="s"
+                              rows="3"
+                              resize="vertical"
+                              .value=${this.editingMemoryText}
+                              @input=${(e: Event) => {
+                                this.editingMemoryText = (e.target as HTMLTextAreaElement).value;
+                              }}
+                            ></wa-textarea>
+                            <div class="memory-entry-actions">
+                              <wa-button
+                                size="s"
+                                variant="brand"
+                                appearance="filled"
+                                ?disabled=${!this.editingMemoryText.trim()}
+                                @click=${() => void this.saveBuiltinEntry()}
+                              >
+                                Save
+                              </wa-button>
+                              <wa-button
+                                size="s"
+                                appearance="plain"
+                                @click=${() => this.cancelEditBuiltinEntry()}
+                              >
+                                Cancel
+                              </wa-button>
+                            </div>
+                          `
+                        : html`
+                            <p>${entry.content}</p>
+                            ${id
+                              ? html`
+                                  <div class="memory-entry-actions">
+                                    <wa-button
+                                      size="s"
+                                      appearance="plain"
+                                      title="Edit"
+                                      @click=${() => this.startEditBuiltinEntry(id, entry.content)}
+                                    >
+                                      <wa-icon name="pencil" label="Edit"></wa-icon>
+                                    </wa-button>
+                                    <wa-button
+                                      size="s"
+                                      appearance="plain"
+                                      variant="danger"
+                                      title="Delete"
+                                      @click=${() => void this.removeBuiltinEntry(id)}
+                                    >
+                                      <wa-icon name="trash" label="Delete"></wa-icon>
+                                    </wa-button>
+                                  </div>
+                                `
+                              : ''}
+                          `}
+                    </div>
+                  `;
+                })
+              : html`
+                  <wa-callout variant="neutral" appearance="outlined" size="s">
+                    No instructions yet. Add standing rules the agent should follow across chats.
+                  </wa-callout>
+                `}
+          </div>
+
+          ${this.memoryStores.length > 1
+            ? html`
+                <div class="memory-stores">
+                  <h3>Other stores</h3>
+                  <ul>
+                    ${this.memoryStores
+                      .filter((store) => store.name !== 'builtin')
+                      .map(
+                        (store) => html`
+                          <li>
+                            <strong>${store.name}</strong>
+                            <span class="approval-hint">${store.writable ? 'writable' : 'read-only'}</span>
+                            <p class="hint">${store.description}</p>
+                          </li>
+                        `,
+                      )}
+                  </ul>
+                </div>
+              `
+            : ''}
         </section>
       </div>
     `;
@@ -431,7 +692,11 @@ export class DocksAiSettingsEditor extends DocksPart {
             ></wa-input>
             ${this.presetOptions(provider.id).map(
               (preset) => html`
-                <wa-dropdown-item value=${preset.id} type="checkbox" .checked=${provider.id === preset.id}>
+                <wa-dropdown-item
+                  value=${preset.id}
+                  type="checkbox"
+                  .checked=${provider.id === preset.id}
+                >
                   ${preset.label}
                   ${preset.label === preset.id
                     ? ''
@@ -461,7 +726,7 @@ export class DocksAiSettingsEditor extends DocksPart {
             .value=${this.localPreset(provider) ? '' : provider.apiKey}
             placeholder=${this.localPreset(provider)
               ? 'Not used'
-              : this.presetFor(provider.id)?.requiresApiKey
+              : this.providerRequiresApiKey(provider)
                 ? 'required'
                 : 'optional'}
             ?disabled=${Boolean(this.localPreset(provider))}
@@ -504,6 +769,16 @@ export class DocksAiSettingsEditor extends DocksPart {
     const preset = this.presetFor(provider.id);
     if (!preset?.catalog.length || preset.baseUrl.trim()) return undefined;
     return preset;
+  }
+
+  /** Cloned OpenAI rows (`openai-2`) and api.openai.com URLs still need a key. */
+  private providerRequiresApiKey(provider: ProviderConfig): boolean {
+    const preset = this.presetFor(provider.id);
+    if (preset) return preset.requiresApiKey;
+    if (/api\.openai\.com/i.test(provider.baseUrl)) return true;
+    const base = provider.baseUrl.trim();
+    if (!base) return false;
+    return this.presets.some((entry) => entry.baseUrl.trim() === base && entry.requiresApiKey);
   }
 
   private renderModelOptions(choices: Array<{ id: string; name?: string; group?: string }>) {
@@ -661,6 +936,90 @@ export class DocksAiSettingsEditor extends DocksPart {
     .approval-hint {
       color: var(--wa-color-text-quiet);
       font-size: var(--wa-font-size-s);
+    }
+
+    .memory-stores {
+      display: flex;
+      flex-direction: column;
+      gap: var(--wa-space-s);
+    }
+
+    .memory-stores h3 {
+      margin: 0;
+      font-size: var(--wa-font-size-m);
+    }
+
+    .memory-stores ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: var(--wa-space-m);
+    }
+
+    .memory-stores li {
+      display: flex;
+      flex-direction: column;
+      gap: var(--wa-space-3xs);
+    }
+
+    .memory-entries {
+      display: flex;
+      flex-direction: column;
+      gap: var(--wa-space-s);
+    }
+
+    .memory-entries h3 {
+      margin: 0;
+      font-size: var(--wa-font-size-m);
+    }
+
+    .memory-compose {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--wa-space-s);
+    }
+
+    .memory-compose wa-textarea {
+      width: 100%;
+    }
+
+    .memory-compose wa-button {
+      align-self: flex-start;
+    }
+
+    .memory-entry {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--wa-space-s);
+      padding: var(--wa-space-s);
+      border: 1px solid var(--wa-color-surface-border);
+      border-radius: var(--wa-border-radius-m);
+    }
+
+    .memory-entry:not(.is-editing) {
+      flex-direction: row;
+      align-items: flex-start;
+      justify-content: space-between;
+    }
+
+    .memory-entry p {
+      margin: 0;
+      flex: 1;
+      white-space: pre-wrap;
+    }
+
+    .memory-entry wa-textarea {
+      width: 100%;
+    }
+
+    .memory-entry-actions {
+      display: flex;
+      flex-shrink: 0;
+      gap: var(--wa-space-2xs);
     }
 
     .hint {

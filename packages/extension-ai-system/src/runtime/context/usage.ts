@@ -1,6 +1,13 @@
 import type { ChatMessage, AiSession, MessagePart } from '../types';
 import { getModelContextLimit } from '../models/effort-support';
-import { toolArgsTranscript, toolResultTranscript } from '../compact/tool-result-spill';
+
+function jsonSize(value: unknown): string {
+  try {
+    return JSON.stringify(value ?? {});
+  } catch {
+    return String(value ?? '');
+  }
+}
 
 export type ContextUsageLevel = 'ok' | 'warn' | 'critical';
 
@@ -34,14 +41,15 @@ export function estimateTokens(text: string): number {
 export function estimatePartTokens(part: MessagePart, sessionId = ''): number {
   if (part.type === 'text' || part.type === 'reasoning') return estimateTokens(part.text);
   if (part.type === 'file') {
-    // History only stores a reference; payloads live under in-memory/<sessionId>/.
+    // History only stores a reference; payloads live under AI Sessions/<sessionId>/attachments/.
     return estimateTokens(part.name) + estimateTokens(part.id) + 8;
   }
   if (part.type === 'tool') {
+    void sessionId;
     return (
       estimateTokens(part.name) +
-      estimateTokens(toolArgsTranscript(sessionId, part)) +
-      estimateTokens(toolResultTranscript(sessionId, part)) +
+      estimateTokens(jsonSize(part.args)) +
+      estimateTokens(jsonSize(part.result)) +
       8
     );
   }

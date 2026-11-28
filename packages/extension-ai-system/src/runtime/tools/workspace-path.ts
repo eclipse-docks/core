@@ -2,10 +2,12 @@ import { filebrowserDialog, workspaceService } from '@eclipse-docks/core';
 import { toWorkspaceToolPath } from '../attachments/attachment-paths';
 import {
   decideRootQualification,
+  isAiSessionsAttachmentPath,
   isInMemoryToolPath,
   isWorkspaceRootPath,
   joinUnderRoot,
   pathHasKnownRoot,
+  splitToolFolders,
 } from './workspace-path-qualify';
 
 export type QualifyPathResult =
@@ -20,7 +22,7 @@ export {
 
 /**
  * Ensure tool paths are under a composite workspace root.
- * - Already rooted / in-memory / empty → unchanged
+ * - Already rooted / in-memory / session attachments / empty → unchanged
  * - One durable root → auto-prefix
  * - Several durable roots (writes) → folder picker dialog
  */
@@ -29,11 +31,14 @@ export async function qualifyWorkspaceToolPath(
   mode: 'write' | 'read' = 'write',
 ): Promise<QualifyPathResult> {
   const path = toWorkspaceToolPath(String(rawPath ?? ''));
-  if (isInMemoryToolPath(path) || isWorkspaceRootPath(path)) {
+  if (isInMemoryToolPath(path) || isAiSessionsAttachmentPath(path) || isWorkspaceRootPath(path)) {
     return { ok: true, path };
   }
 
-  const folders = await workspaceService.getFolders();
+  const { visible: folders, hiddenRoots } = splitToolFolders(await workspaceService.getFolders());
+  if (pathHasKnownRoot(path, hiddenRoots)) {
+    return { ok: false, error: 'AI chat sessions are not accessible to tools.' };
+  }
   const allNames = folders.map((f) => f.name);
   if (pathHasKnownRoot(path, allNames)) {
     return { ok: true, path };

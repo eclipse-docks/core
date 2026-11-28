@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatSkillForPrompt, parseSkillMarkdown } from '../src/runtime/skills/skills-parse';
+import { parseSkillMarkdown } from '../src/runtime/skills/skills-parse';
 import { resolveSkill, resolveSkillBody } from '../src/runtime/skills/skills-resolve';
 import { isSkillContribution, type SkillContribution } from '../src/runtime/skills/skills-types';
 
@@ -19,7 +19,6 @@ Full contract here.
     expect(skill.name).toBe('eclipse-docks-canvas');
     expect(skill.description).toBe('Write a .canvas.js file. Call canvas.open.');
     expect(skill.body).toContain('Full contract here.');
-    expect(formatSkillForPrompt(skill)).toBe('Write a .canvas.js file. Call canvas.open.');
   });
 
   it('returns raw body when frontmatter is missing', () => {

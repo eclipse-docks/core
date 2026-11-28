@@ -5,6 +5,7 @@ import {
   listProviderPresets,
   normalizeProvidersSettings,
   parseModelIds,
+  uniqueProviderId,
 } from '../src/runtime/models/provider-config';
 import { ProviderRegistry } from '../src/runtime/models/provider-registry';
 import type { ModelProvider } from '../src/runtime/models/types';
@@ -34,7 +35,21 @@ describe('provider-config', () => {
       ],
       stream: async function* () {},
     };
-    expect(listProviderPresets().map((preset) => preset.id)).toEqual(['openai', 'ollama']);
+    expect(listProviderPresets().map((preset) => preset.id)).toEqual([
+      'openai',
+      'ollama',
+      'cerebras',
+      'groq',
+      'mistral',
+      'grok',
+      'deepseek',
+      'gemini',
+      'together',
+      'fireworks',
+      'openrouter',
+      'nebius',
+      'deepinfra',
+    ]);
     const withDefault: ModelProvider = {
       ...webllm,
       listModels: () => [
@@ -43,25 +58,35 @@ describe('provider-config', () => {
       ],
       defaultModelIds: ['Llama-3.2-1B-Instruct-q4f16_1-MLC'],
     };
-    expect(listProviderPresets([withDefault])[2]).toMatchObject({
+    expect(listProviderPresets([withDefault]).find((preset) => preset.id === 'webllm')).toMatchObject({
       models: 'Llama-3.2-1B-Instruct-q4f16_1-MLC',
       catalog: [
         { id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', name: 'Llama 3.2 1B (WebLLM)' },
         { id: 'Llama-3.2-3B-Instruct-q4f16_1-MLC', name: 'Llama 3.2 3B (WebLLM)' },
       ],
     });
-    expect(listProviderPresets([webllm])).toEqual([
-      expect.objectContaining({ id: 'openai', label: 'OpenAI', requiresApiKey: true }),
-      expect.objectContaining({ id: 'ollama', label: 'Ollama', requiresApiKey: false }),
-      {
-        id: 'webllm',
-        label: 'WebLLM',
-        baseUrl: '',
-        models: 'Llama-3.2-1B-Instruct-q4f16_1-MLC',
-        requiresApiKey: false,
-        catalog: [{ id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', name: 'Llama 3.2 1B (WebLLM)' }],
-      },
-    ]);
+    const presets = listProviderPresets([webllm]);
+    expect(presets.find((preset) => preset.id === 'groq')).toMatchObject({
+      baseUrl: 'https://api.groq.com/openai/v1',
+      requiresApiKey: true,
+    });
+    expect(presets.find((preset) => preset.id === 'deepseek')).toMatchObject({
+      baseUrl: 'https://api.deepseek.com/v1',
+    });
+    expect(presets.find((preset) => preset.id === 'gemini')).toMatchObject({
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    });
+    expect(presets.find((preset) => preset.id === 'openrouter')).toMatchObject({
+      baseUrl: 'https://openrouter.ai/api/v1',
+    });
+    expect(presets.at(-1)).toEqual({
+      id: 'webllm',
+      label: 'WebLLM',
+      baseUrl: '',
+      models: 'Llama-3.2-1B-Instruct-q4f16_1-MLC',
+      requiresApiKey: false,
+      catalog: [{ id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', name: 'Llama 3.2 1B (WebLLM)' }],
+    });
   });
 
   it('keeps hardware groups on a provider catalog', () => {
@@ -75,7 +100,7 @@ describe('provider-config', () => {
       ],
       stream: async function* () {},
     };
-    expect(listProviderPresets([provider])[2]?.catalog).toEqual([
+    expect(listProviderPresets([provider]).find((preset) => preset.id === 'webllm')?.catalog).toEqual([
       { id: 'gpu-model', name: 'GPU model', group: 'GPU' },
       { id: 'cpu-model', name: 'CPU model', group: 'CPU' },
       { id: 'npu-model', name: 'NPU model', group: 'NPU' },
@@ -93,6 +118,27 @@ describe('provider-config', () => {
     expect(settings.defaultProviderId).toBe('b');
     expect(catalogFromSettings(settings)).toEqual([
       expect.objectContaining({ id: 'b/m2', providerId: 'b' }),
+    ]);
+  });
+
+  it('allocates distinct ids so a second OpenAI-compatible endpoint can be registered', () => {
+    expect(uniqueProviderId('openai', ['openai', 'ollama'])).toBe('openai-2');
+    expect(uniqueProviderId('openai', ['openai', 'openai-2'])).toBe('openai-3');
+    expect(uniqueProviderId('openai', ['openai', 'ollama'], { exclude: 'openai' })).toBe('openai');
+
+    const settings = normalizeProvidersSettings({
+      defaultProviderId: 'openai',
+      providers: [
+        { id: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: 'a', models: 'gpt-4o', enabled: true },
+        { id: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: 'b', models: 'gpt-4o-mini', enabled: true },
+        { id: 'proxy', baseUrl: 'http://127.0.0.1:8080/v1', apiKey: '', models: 'local', enabled: true },
+      ],
+    });
+    expect(settings.providers.map((provider) => provider.id)).toEqual(['openai', 'openai-2', 'proxy']);
+    expect(catalogFromSettings(settings).map((entry) => entry.id)).toEqual([
+      'openai/gpt-4o',
+      'openai-2/gpt-4o-mini',
+      'proxy/local',
     ]);
   });
 

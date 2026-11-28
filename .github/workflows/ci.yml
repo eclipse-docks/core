@@ -28,11 +28,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Extensions type-check against the built declarations of the packages they import.
+      - name: Build packages
+        run: npm run build && npm run build:extensions
+
       - name: Run type check
         run: npm run type-check
 
       - name: Run tests with coverage
         run: npm run test:coverage -w @eclipse-docks/core
+
+      - name: Run AI system tests
+        run: npm run test -w @eclipse-docks/extension-ai-system
 
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v7

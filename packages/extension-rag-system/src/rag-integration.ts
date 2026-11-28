@@ -6,35 +6,16 @@ import { rootContext } from '@eclipse-docks/core';
 import { SEARCH_CONFIG } from './utils/constants';
 import { RAGResultFormatter } from './services/rag-result-formatter';
 import { SnippetExtractor } from './utils/snippet-extractor';
-import { aiRuntime, type SystemPromptEnhancer } from '@eclipse-docks/extension-ai-system/api';
-import { commandRegistry, registerAll } from '@eclipse-docks/core';
+import { aiRuntime } from '@eclipse-docks/extension-ai-system/api';
+import { registerAll } from '@eclipse-docks/core';
 import { createLogger } from '@eclipse-docks/core';
+import { registerRagMemoryContribution } from './rag-memory';
 
 const logger = createLogger('RAGIntegration');
 const resultFormatter = new RAGResultFormatter(new SnippetExtractor());
 
-export const ragPromptEnhancer: SystemPromptEnhancer = async (prompt) => {
-    try {
-        const stats = await documentIndexService.getStats();
-        if (stats.totalDocuments === 0) {
-            return prompt;
-        }
-
-        const instruction = `IMPORTANT: When a user mentions a specific file name or path:
-1. ALWAYS first check if the file is indexed using rag.checindexed with the file path
-2. If indexed: Use rag.search-documents with filePath parameter to get relevant content from the indexed document
-3. If not indexed: Read the file directly using file commands (cat_file, ls, etc.)
-
-NEVER use filePath or fileName parameters in rag.search-documents without first verifying the file is indexed with rag.checindexed. If you use a non-indexed file path/name, the search will return no results.
-
-For general searches (not specific files), use rag.search-documents with just the query parameter to search across all indexed documents. This is more efficient than reading files one by one.`;
-
-        return `${prompt}\n\n${instruction}`;
-    } catch (error) {
-        logger.warn(`RAG enhancement failed: ${error}`);
-        return prompt;
-    }
-};
+/** @deprecated Prefer {@link registerRagMemoryContribution}; kept for api re-exports. */
+export const ragPromptEnhancer = async (prompt: string) => prompt;
 
 export function createRAGToolExecutor() {
     return async (toolName: string, params: any): Promise<any> => {
@@ -198,8 +179,8 @@ export function integrateRAGWithAI() {
     try {
         registerRAGCommands();
         aiRuntime.start();
-        aiRuntime.addSystemPromptEnhancer(ragPromptEnhancer);
-        logger.info('RAG prompt enhancer and commands registered');
+        registerRagMemoryContribution();
+        logger.info('RAG memory contribution and commands registered');
     } catch (error) {
         logger.warn(`Failed to integrate RAG with AI: ${error}`);
     }

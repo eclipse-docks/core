@@ -20,6 +20,7 @@
   ],
   "scripts": {
     "build": "vite build",
+    "type-check": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {

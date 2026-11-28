@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from 'fs';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import type { Plugin } from 'vite';
 import type { ResolvedDependencyInfo, ResolvedDependencyMap } from './core/resolved-package-info';
 
@@ -31,6 +32,15 @@ interface PackageJson {
   repository?: string | { type?: string; url?: string };
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
+  exports?: Record<string, string | { import?: string; default?: string }>;
+  /** Extension-owned Vite wiring discovered by {@link resolveDepVersionsPlugin}. */
+  eclipseDocks?: {
+    /**
+     * When true, load `exports["./vite"]` and call its `autoVitePlugin` factory.
+     * When a string, treat it as a path relative to the package root instead.
+     */
+    autoVitePlugin?: boolean | string;
+  };
 }
 
 export type ResolvePackageInfoOptions = {
@@ -438,6 +448,104 @@ function dependencyKeysFromInfo(info: ResolvedPackageInfo | null | undefined): s
   return Object.keys(info.dependencies);
 }
 
+function packageExportImportPath(
+  pkg: PackageJson,
+  subpath: string,
+): string | undefined {
+  const entry = pkg.exports?.[subpath];
+  if (!entry) return undefined;
+  if (typeof entry === 'string') return entry;
+  return entry.import ?? entry.default;
+}
+
+/**
+ * Absolute file URL for an extension's `autoVitePlugin` module, or null when the package
+ * does not opt in or the module file is missing.
+ */
+export function resolveExtensionAutoViteModuleUrl(
+  appRoot: string,
+  packageName: string,
+): string | null {
+  const pkgPath = packageJsonPath(appRoot, packageName);
+  if (!pkgPath) return null;
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as PackageJson;
+  const marker = pkg.eclipseDocks?.autoVitePlugin;
+  if (marker == null || marker === false) return null;
+
+  const packageDir = path.dirname(pkgPath);
+  const relative =
+    typeof marker === 'string'
+      ? marker
+      : packageExportImportPath(pkg, './vite');
+  if (!relative) return null;
+
+  const absolute = path.resolve(packageDir, relative);
+  if (!existsSync(absolute)) return null;
+  return pathToFileURL(absolute).href;
+}
+
+function extensionPackagesForSideEffects(
+  appRoot: string,
+  options?: ResolveDepVersionsPluginOptions,
+): string[] {
+  const normalized = normalizeExtensionSideEffects(options?.extensionSideEffects);
+  if (!normalized) return [];
+  const info = resolvePackageInfo(appRoot, options);
+  const depKeys = dependencyKeysFromInfo(info);
+  return resolveExtensionSideEffectPackages(
+    appRoot,
+    Object.fromEntries(depKeys.map((name) => [name, '*'])),
+    normalized,
+  );
+}
+
+/** Extension packages considered for `eclipseDocks.autoVitePlugin` (independent of side-effect imports). */
+function extensionPackagesForAutoVite(
+  appRoot: string,
+  options?: ResolveDepVersionsPluginOptions,
+): string[] {
+  const raw = options?.extensionSideEffects;
+  const listOpts: ExtensionSideEffectsListOptions = {
+    exclude: new Set(),
+    priorityFirst: [],
+    pattern: DEFAULT_EXTENSION_PATTERN,
+  };
+  if (raw && typeof raw === 'object') {
+    listOpts.exclude = new Set(raw.exclude ?? []);
+    listOpts.pattern = raw.packageNamePattern ?? DEFAULT_EXTENSION_PATTERN;
+  }
+  const info = resolvePackageInfo(appRoot, options);
+  const depKeys = dependencyKeysFromInfo(info);
+  return resolveExtensionSideEffectPackages(
+    appRoot,
+    Object.fromEntries(depKeys.map((name) => [name, '*'])),
+    listOpts,
+  );
+}
+
+/**
+ * Load Vite plugins that extensions opt into via `package.json` → `eclipseDocks.autoVitePlugin`.
+ * Each module must export `autoVitePlugin` as `() => Plugin | Plugin[]`.
+ */
+export async function loadExtensionAutoVitePlugins(
+  appRoot: string,
+  options?: ResolveDepVersionsPluginOptions,
+): Promise<Plugin[]> {
+  const plugins: Plugin[] = [];
+  for (const name of extensionPackagesForAutoVite(appRoot, options)) {
+    const moduleUrl = resolveExtensionAutoViteModuleUrl(appRoot, name);
+    if (!moduleUrl) continue;
+    const mod = (await import(moduleUrl)) as {
+      autoVitePlugin?: () => Plugin | Plugin[];
+    };
+    if (typeof mod.autoVitePlugin !== 'function') continue;
+    const result = mod.autoVitePlugin();
+    if (Array.isArray(result)) plugins.push(...result);
+    else if (result) plugins.push(result);
+  }
+  return plugins;
+}
+
 export function resolveDepVersionsPlugin(
   options?: ResolveDepVersionsPluginOptions,
 ): Plugin {
@@ -447,7 +555,7 @@ export function resolveDepVersionsPlugin(
 
   return {
     name: 'resolve-dep-versions',
-    config(config) {
+    async config(config) {
       const root = config.root ? path.resolve(config.root) : process.cwd();
       const info = resolvePackageInfo(root, options);
       const value =
@@ -460,10 +568,12 @@ export function resolveDepVersionsPlugin(
           nestedDependencies: {},
           marketplaceCatalogUrls: undefined,
         };
+      const autoPlugins = await loadExtensionAutoVitePlugins(root, options);
       return {
         define: {
           [RESOLVED_PACKAGE_INFO_KEY]: JSON.stringify(value),
         },
+        ...(autoPlugins.length > 0 ? { plugins: autoPlugins } : {}),
       };
     },
     configResolved(config) {
@@ -474,13 +584,7 @@ export function resolveDepVersionsPlugin(
         extensionImportPackages = [];
         return;
       }
-      const info = resolvePackageInfo(appRoot, options);
-      const depKeys = dependencyKeysFromInfo(info);
-      extensionImportPackages = resolveExtensionSideEffectPackages(
-        appRoot,
-        Object.fromEntries(depKeys.map((name) => [name, '*'])),
-        normalized,
-      );
+      extensionImportPackages = extensionPackagesForSideEffects(appRoot, options);
     },
     resolveId(id) {
       if (id === VIRTUAL_EXTENSION_IMPORTS) {

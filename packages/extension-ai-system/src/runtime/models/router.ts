@@ -33,27 +33,15 @@ function clampEffort(level: EffortLevel, max?: EffortLevel): EffortLevel {
   return effortIndex(level) > effortIndex(max) ? max : level;
 }
 
-function resolveEffort(
-  entry: ModelCatalogEntry,
-  desired: EffortLevel,
-  requireTools?: boolean,
-): EffortLevel {
+function resolveEffort(entry: ModelCatalogEntry, desired: EffortLevel): EffortLevel {
   if (!entry.effort.supported) return 'none';
-  // chat/completions rejects reasoning_effort + function tools together.
-  if (requireTools) return 'none';
   if (!entry.effort.levels.includes(desired)) return entry.effort.default;
   return desired;
 }
 
-function mapEffortOptions(
-  entry: ModelCatalogEntry,
-  effort: EffortLevel,
-  requireTools?: boolean,
-): Record<string, unknown> {
+/** Wire shape for chat/completions; Responses remaps via {@link openAiModelParams}. */
+function mapEffortOptions(entry: ModelCatalogEntry, effort: EffortLevel): Record<string, unknown> {
   if (!entry.effort.supported) return {};
-  // With tools on chat/completions, force explicit none (omitting uses model default).
-  if (requireTools) return { reasoning_effort: 'none' };
-  if (effort === 'none') return { reasoning_effort: 'none' };
   return { reasoning_effort: effort };
 }
 
@@ -79,12 +67,12 @@ export class ModelRouter {
         policy.effort && policy.effort !== 'auto'
           ? policy.effort
           : this.pickEffort(request, policy.maxEffort ?? entry.effort.default, 'balance');
-      const effort = resolveEffort(entry, desired, request.requireTools);
+      const effort = resolveEffort(entry, desired);
       return {
         model: entry.id,
         providerId: entry.providerId,
         effort,
-        providerOptions: mapEffortOptions(entry, effort, request.requireTools),
+        providerOptions: mapEffortOptions(entry, effort),
         reason: `manual:${entry.id}+effort:${effort}`,
       };
     }
@@ -104,13 +92,13 @@ export class ModelRouter {
     });
     const entry = ranked[0] ?? this.fallbackEntry(`${this.catalog[0]?.providerId ?? 'openai'}/default`);
     const desired = this.pickEffort(request, policy.maxEffort, optimizeFor);
-    const effort = resolveEffort(entry, desired, request.requireTools);
+    const effort = resolveEffort(entry, desired);
 
     return {
       model: entry.id,
       providerId: entry.providerId,
       effort,
-      providerOptions: mapEffortOptions(entry, effort, request.requireTools),
+      providerOptions: mapEffortOptions(entry, effort),
       reason: `auto:${optimizeFor}+role:${request.role}+tier:${entry.tier}+effort:${effort}`,
     };
   }

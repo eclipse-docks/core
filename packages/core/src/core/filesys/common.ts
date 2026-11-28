@@ -421,6 +421,10 @@ async function restorePersistedFolderToDirectory(
 export interface WorkspaceContribution {
     type: string;
     name: string;
+    /** At most one mounted folder of this type; connecting again reuses it. */
+    singleton?: boolean;
+    /** When false, the folder cannot be disconnected and its data is never offered for deletion. */
+    removable?: boolean;
     canHandle(input: any): boolean;
     connect(input: any): Promise<Directory>;
     restore?(data: any): Promise<Directory | undefined>;
@@ -644,7 +648,7 @@ export class WorkspaceService {
         return this.folders.map(f => ({ name: f.directory.getName(), type: f.type }));
     }
 
-    async getFolderInfoForDirectory(directory: Directory): Promise<{ name: string; type: string; backendName: string } | undefined> {
+    async getFolderInfoForDirectory(directory: Directory): Promise<{ name: string; type: string; backendName: string; removable: boolean } | undefined> {
         await this.initPromise;
         const folder = this.folders.find(f => f.directory === directory);
         if (!folder) {
@@ -655,7 +659,7 @@ export class WorkspaceService {
             folder.directory.getName();
         const contribution = this.contributions.get(folder.type);
         const backendName = contribution?.name ?? folder.type;
-        return { name, type: folder.type, backendName };
+        return { name, type: folder.type, backendName, removable: contribution?.removable !== false };
     }
 
     /**
@@ -709,13 +713,9 @@ export class WorkspaceService {
             throw new Error('No workspace contribution can handle this input');
         }
         const name = (input?.name as string) ?? contribution.type;
-        // Singleton backends (in-memory, OPFS): at most one mounted folder of that type.
-        if (contribution.type === 'in-memory' || contribution.type === 'opfs') {
-            const existing = this.folders.find((f) => f.type === contribution.type);
-            if (existing) {
-                logger.debug(`Workspace already has ${contribution.type}; reusing`);
-                return this.buildComposite()!;
-            }
+        if (contribution.singleton && this.folders.some((f) => f.type === contribution.type)) {
+            logger.debug(`Workspace already has ${contribution.type}; reusing`);
+            return this.buildComposite()!;
         }
         logger.debug(`Connecting workspace: ${contribution.type}, ${name}`);
         const directory = await contribution.connect(input);

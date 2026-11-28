@@ -176,7 +176,7 @@ export function toSessionAttachment(
   };
 }
 
-/** Lightweight history/UI reference — no payload (path is an in-memory workspace path/URI). */
+/** Lightweight history/UI reference — no payload (path points at AI Sessions attachments). */
 export function toFileRefPart(stored: SessionAttachment): Extract<MessagePart, { type: 'file' }> {
   return {
     type: 'file',
@@ -200,7 +200,7 @@ export function formatAttachmentRefForModel(part: Extract<MessagePart, { type: '
 
 /**
  * Build provider user content from history parts.
- * File parts are references only — payloads live under the in-memory workspace root.
+ * File parts are references only — payloads live under AI Sessions/<sessionId>/attachments/.
  */
 export function userContentFromParts(parts: MessagePart[]): ProviderContent {
   const texts: string[] = [];
@@ -305,13 +305,54 @@ export type ReadAttachmentResult =
   | { ok: true; attachment: PromptAttachment }
   | { ok: false; error: string };
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   const chunk = 0x8000;
   let binary = '';
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+export function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/** Decode a `data:[mime][;base64],payload` URL into mime + bytes. */
+export function decodeDataUrl(dataUrl: string): { mime: string; bytes: Uint8Array } | null {
+  const match = /^data:([^;,]+)?(?:;charset=[^;,]+)?(;base64)?,(.*)$/i.exec(dataUrl.trim());
+  if (!match) return null;
+  const mime = (match[1] || 'application/octet-stream').trim();
+  const payload = match[3] ?? '';
+  if (match[2]) return { mime, bytes: base64ToBytes(payload) };
+  try {
+    return { mime, bytes: new TextEncoder().encode(decodeURIComponent(payload)) };
+  } catch {
+    return { mime, bytes: new TextEncoder().encode(payload) };
+  }
+}
+
+/** Bytes + mime to write into the AI Sessions attachments folder (binary for images). */
+export function attachmentFilePayload(stored: SessionAttachment): { bytes: Uint8Array; mime: string } {
+  if (stored.dataUrl) {
+    const decoded = decodeDataUrl(stored.dataUrl);
+    if (decoded) {
+      return { bytes: decoded.bytes, mime: stored.mime?.trim() || decoded.mime };
+    }
+  }
+  if (stored.kind === 'image' && stored.text) {
+    return {
+      bytes: new TextEncoder().encode(stored.text),
+      mime: stored.mime?.trim() || 'image/svg+xml',
+    };
+  }
+  return {
+    bytes: new TextEncoder().encode(stored.text ?? ''),
+    mime: stored.mime?.trim() || 'text/plain',
+  };
 }
 
 function textToBase64(text: string): string {

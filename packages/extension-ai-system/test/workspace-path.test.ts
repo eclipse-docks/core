@@ -3,9 +3,18 @@ import {
   decideRootQualification,
   joinUnderRoot,
   pathHasKnownRoot,
+  splitToolFolders,
 } from '../src/runtime/tools/workspace-path-qualify';
 
 describe('workspace path qualification', () => {
+  it('hides the AI session store from tools', () => {
+    const folders = [
+      { name: 'My Folder', type: 'indexeddb' },
+      { name: 'AI Sessions', type: 'ai-sessions' },
+    ];
+    expect(splitToolFolders(folders)).toEqual({ visible: [folders[0]], hiddenRoots: ['AI Sessions'] });
+  });
+
   it('detects known composite roots', () => {
     expect(pathHasKnownRoot('tests/demo.canvas.js', ['tests'])).toBe(true);
     expect(pathHasKnownRoot('demo.canvas.js', ['tests'])).toBe(false);
@@ -30,13 +39,16 @@ describe('workspace path qualification', () => {
     });
   });
 
-  it('keeps already-rooted and in-memory paths', () => {
+  it('keeps already-rooted, in-memory, and AI Sessions attachment paths', () => {
     expect(decideRootQualification('tests/demo.canvas.js', ['tests'], 'write')).toEqual({
       action: 'keep',
     });
     expect(decideRootQualification('in-memory/sess/a.png', ['tests'], 'write')).toEqual({
       action: 'keep',
     });
+    expect(
+      decideRootQualification('AI Sessions/sess/attachments/a.png', ['tests'], 'write'),
+    ).toEqual({ action: 'keep' });
   });
 
   it('errors on write with no durable roots', () => {

@@ -15,7 +15,8 @@
     "dist"
   ],
   "scripts": {
-    "build": "vite build"
+    "build": "vite build",
+    "type-check": "tsc --noEmit"
   },
   "dependencies": {
     "@eclipse-docks/core": "*",

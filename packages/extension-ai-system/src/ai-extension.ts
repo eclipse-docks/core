@@ -14,16 +14,21 @@ import {
   AI_VIEW_NAME,
   BUILD_PLAN_COMMAND,
   OPEN_AI_SETTINGS_COMMAND,
+  SYSTEM_MEMORY,
   appContextPromptEnhancer,
   aiRuntime,
   registerSkillCommands,
 } from './runtime';
+import { registerAiSessionsRoot } from './runtime/ai-sessions-root';
+import { builtinMemoryContribution } from './runtime/memory/builtin-memory-store';
 import './view/ai-view';
 import './view/ai-settings-editor';
 
+registerAiSessionsRoot();
 aiRuntime.start();
 registerSkillCommands();
 aiRuntime.addSystemPromptEnhancer(appContextPromptEnhancer);
+contributionRegistry.registerContribution(SYSTEM_MEMORY, builtinMemoryContribution);
 rootContext.put('aiRuntime', aiRuntime);
 
 contributionRegistry.registerContribution(SIDEBAR_AUXILIARY, {

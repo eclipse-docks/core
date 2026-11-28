@@ -1,4 +1,11 @@
-import { enterToastQuiet, persistenceService, publish } from '@eclipse-docks/core';
+import {
+  enterToastQuiet,
+  persistenceService,
+  publish,
+  subscribe,
+  TOPIC_CONTRIBUTEIONS_CHANGED,
+  type ContributionChangeEvent,
+} from '@eclipse-docks/core';
 import type {
   ChatMessage,
   EffortLevel,
@@ -32,42 +39,39 @@ import type {
   ProvidersSettings,
   RouteRequest,
 } from './models';
-import { ToolBroker, registerWorkspaceTools, registerFetchTools, refreshCommandTools, setShellPromptHandler } from './tools';
-import type { ShellPromptRequest } from './tools';
-import type { PermissionHandler } from './tools';
+import { setShellPromptHandler } from './tools';
+import type { ShellPromptRequest, PermissionHandler } from './tools';
 import { SessionRuntime } from './session';
 import {
   attachmentUri,
-  projectInMemoryMountToFolder,
   removeAttachmentFromWorkspace,
-  removeSessionWorkspaceFolder,
   syncAttachmentsToWorkspace,
 } from './attachments/session-workspace';
-import { runSpecialistLoop, systemPromptFor } from './specialists';
+import { systemPromptFor } from './specialists';
 import type { SystemPromptEnhancer } from './specialists';
-import { registerSkillMarkdown, registeredSkillsPromptSection } from './skills/skills';
-import { summarizeDroppedHistory } from './compact/compaction';
-import { publishSpilledToolResults } from './compact/tool-result-spill';
+import { registerSkillMarkdown } from './skills/skills';
+import { SYSTEM_SKILLS } from './skills/skills';
 import { TOPIC } from './constants';
+import { SYSTEM_MEMORY } from './memory/memory-types';
+import { sessionHost } from './strands/session-host';
+import type { ImmutableSnapshotMeta } from './strands/chat-session-store';
 
 const PERSIST_KEY = 'ai/v1/state';
 const PREVIOUS_PERSIST_KEY = 'cognitive/v1/state';
 const PREVIOUS_PROVIDERS_PERSIST_KEY = 'cognitive/v1/providers';
-/** Auto-compact after a turn when live history exceeds this many messages. */
-const AUTO_COMPACT_AFTER = 40;
-/** Messages retained in the live transcript after compaction. */
-const COMPACT_KEEP_COUNT = 12;
 
 export class AiRuntime {
   readonly sessions = new SessionRuntime();
   readonly providers = new ProviderRegistry();
   readonly models = new ModelRouter();
-  readonly tools = new ToolBroker();
 
   private policy: ModelPolicy = { mode: 'auto', optimizeFor: 'balance' };
   private providersSettings: ProvidersSettings = defaultProvidersSettings();
   private approvalMode: ToolApprovalMode = 'auto_safe';
+  /** Cross-session MemoryManager (search/add/inject). Off until the user enables it. */
+  private memoryEnabled = false;
   private promptEnhancers: SystemPromptEnhancer[] = [];
+  private permissionOverride: PermissionHandler | null = null;
   private permissionResolvers = new Map<string, (action: PermissionAction) => void>();
   private questionResolvers = new Map<string, (answer: string | undefined) => void>();
   private started = false;
@@ -77,11 +81,11 @@ export class AiRuntime {
     if (this.started) return;
     this.started = true;
     this.applyProvidersSettings(defaultProvidersSettings(), { persist: false, emit: false });
-    registerWorkspaceTools(this.tools);
-    registerFetchTools(this.tools);
-    this.tools.setApprovalMode(this.approvalMode);
-    this.tools.setPermissionHandler(async (req) => this.requestPermission(req));
     setShellPromptHandler((request) => this.requestQuestion(request));
+    subscribe(TOPIC_CONTRIBUTEIONS_CHANGED, (event: ContributionChangeEvent) => {
+      if (event.target !== SYSTEM_SKILLS && event.target !== SYSTEM_MEMORY) return;
+      sessionHost.markAllStale();
+    });
     this.ready = this.hydrateAll();
   }
 
@@ -171,6 +175,18 @@ export class AiRuntime {
     return this.approvalMode;
   }
 
+  getMemoryEnabled(): boolean {
+    return this.memoryEnabled;
+  }
+
+  setMemoryEnabled(enabled: boolean): void {
+    if (this.memoryEnabled === enabled) return;
+    this.memoryEnabled = enabled;
+    sessionHost.markAllStale();
+    publish(TOPIC.memoryEnabledChanged, enabled);
+    void this.persist();
+  }
+
   setSpecialistMode(mode: SpecialistRole, sessionId?: string): void {
     if (mode !== 'build' && mode !== 'plan' && mode !== 'explore') return;
     const id = this.ensureSessionId(sessionId);
@@ -183,10 +199,9 @@ export class AiRuntime {
   setApprovalMode(mode: ToolApprovalMode): void {
     const changed = this.approvalMode !== mode;
     this.approvalMode = mode;
-    this.tools.setRules([]);
-    this.tools.setApprovalMode(mode);
-    this.tools.setPermissionHandler(async (req) => this.requestPermission(req));
+    this.permissionOverride = null;
     if (!changed) return;
+    sessionHost.markAllStale();
     publish(TOPIC.approvalModeChanged, mode);
     void this.persist();
   }
@@ -194,18 +209,12 @@ export class AiRuntime {
   /** Low-level override; prefer {@link setApprovalMode} for the convenience modes. */
   setPermissionPolicy(policy: 'ask' | 'allow' | 'deny' | PermissionHandler): void {
     if (typeof policy === 'function') {
-      this.tools.setPermissionHandler(policy);
+      this.permissionOverride = policy;
       return;
     }
+    this.permissionOverride = null;
     if (policy === 'allow') this.setApprovalMode('auto_all');
-    else if (policy === 'ask') this.setApprovalMode('manual');
-    else {
-      this.setApprovalMode('manual');
-      this.tools.setRules([{ pattern: '*', action: 'deny' }]);
-    }
-    this.tools.setPermissionHandler(
-      policy === 'allow' ? null : async (req) => this.requestPermission(req),
-    );
+    else this.setApprovalMode('manual');
   }
 
   resolveQuestion(requestId: string, answer: string | undefined): void {
@@ -249,7 +258,7 @@ export class AiRuntime {
     return this.sessions.createSession().id;
   }
 
-  /** Store attachment payloads on the session and mirror them into in-memory/<sessionId>/. */
+  /** Store attachment payloads on the session and publish them under AI Sessions/<sessionId>/attachments/. */
   async addAttachments(
     sessionId: string | undefined,
     attachments: PromptAttachment[],
@@ -273,7 +282,7 @@ export class AiRuntime {
     return accepted;
   }
 
-  /** Remove an attachment payload from the session store and in-memory workspace. */
+  /** Remove an attachment payload from the session store and AI Sessions folder. */
   removeAttachment(sessionId: string, attachmentId: string): boolean {
     const session = this.sessions.get(sessionId);
     if (!session) return false;
@@ -286,58 +295,60 @@ export class AiRuntime {
     return true;
   }
 
-  /** Drop a session and its in-memory attachment folder. */
+  /** Drop a session and its AI Sessions folder. */
   removeSession(sessionId: string): boolean {
     const ok = this.sessions.remove(sessionId);
-    if (ok) {
-      void removeSessionWorkspaceFolder(sessionId);
-      this.commitSessions();
-    }
-    return ok;
+    if (!ok) return false;
+    this.emitSessions();
+    void (async () => {
+      await sessionHost.deleteSession(sessionId).catch(() => undefined);
+      await this.persist();
+    })();
+    return true;
   }
 
-  /**
-   * Compact a session: drop older turns, store a summary (LLM when possible),
-   * and persist. The summary is injected into later model calls.
-   */
-  async compactSession(
-    sessionId: string,
-    keepCount = COMPACT_KEEP_COUNT,
-    signal?: AbortSignal,
-  ): Promise<{ didCompact: boolean }> {
+  /** Alias for {@link removeSession} (façade name from the Strands migration). */
+  deleteSession(sessionId: string): boolean {
+    return this.removeSession(sessionId);
+  }
+
+  /** Write an immutable checkpoint snapshot for the focused chat. */
+  async checkpoint(sessionId?: string, label?: string): Promise<ImmutableSnapshotMeta | null> {
     this.start();
     await this.ready;
-    const prepared = this.sessions.prepareCompact(sessionId, keepCount);
-    if (!prepared?.didCompact) return { didCompact: false };
-
-    this.sessions.update(sessionId, { status: 'compact' });
-    this.emitSessions();
-
-    let summary = prepared.summary;
-    const resolved = this.models.resolve(
-      { role: 'compact', complexity: 0.2, requireTools: false },
-      this.policy,
-    );
-    const provider = this.providers.resolveProvider(resolved.model) ?? this.providers.list()[0];
-    if (provider) {
-      const llmSummary = await summarizeDroppedHistory({
-        provider,
-        model: resolved.model,
-        dropped: prepared.dropped,
-        previousSummary: this.sessions.get(sessionId)?.compactionSummary,
-        providerOptions: resolved.providerOptions,
-        signal,
-      });
-      if (llmSummary) summary = llmSummary;
-    }
-
-    this.sessions.update(sessionId, {
-      history: prepared.kept,
-      compactionSummary: summary,
-      status: 'idle',
+    const id = this.ensureSessionId(sessionId);
+    const session = this.sessions.get(id);
+    if (!session) return null;
+    const meta = await sessionHost.checkpoint(id, label?.trim() || 'Checkpoint', {
+      title: session.title,
+      role: session.specialistMode,
+      attachments: (session.attachments ?? []).map((a) => ({
+        id: a.id,
+        name: a.name,
+        mime: a.mime,
+        kind: a.kind,
+      })),
     });
+    // Keep the in-memory SessionRuntime checkpoint list for the existing UI until Phase 2.
+    this.sessions.checkpoint(id, label);
     this.commitSessions();
-    return { didCompact: true };
+    return meta;
+  }
+
+  listSnapshots(sessionId?: string): Promise<ImmutableSnapshotMeta[]> {
+    const id = sessionId ?? this.sessions.focused()?.id;
+    if (!id) return Promise.resolve([]);
+    return sessionHost.listSnapshots(id);
+  }
+
+  async restoreSnapshot(sessionId: string, snapshotId: string): Promise<boolean> {
+    this.start();
+    await this.ready;
+    const history = await sessionHost.restoreSnapshot(sessionId, snapshotId);
+    if (!history) return false;
+    this.sessions.update(sessionId, { history, status: 'idle' });
+    this.commitSessions();
+    return true;
   }
 
   async prompt(input: {
@@ -383,7 +394,7 @@ export class AiRuntime {
       throw new Error('Prompt requires text or at least one attachment');
     }
 
-    // Ensure already-stored attachments are present in the in-memory workspace.
+    // Ensure already-stored attachments are present under AI Sessions.
     if (published.length) {
       await this.mirrorAttachments(session.id, published).catch(() => undefined);
     }
@@ -414,7 +425,6 @@ export class AiRuntime {
     this.emitSessions();
 
     const role = input.role ?? session.specialistMode ?? 'build';
-    refreshCommandTools(this.tools, role);
 
     const routeReq: RouteRequest = {
       role,
@@ -441,28 +451,50 @@ export class AiRuntime {
     const goal = promptSummary;
     const hasAttachments =
       published.length > 0 || (this.sessions.get(session.id)?.attachments?.length ?? 0) > 0;
-    const skillsSection = await registeredSkillsPromptSection();
-    let systemPrompt = systemPromptFor(role, goal, { hasAttachments, skillsSection });
-    for (const enhance of this.promptEnhancers) {
-      systemPrompt = await enhance(systemPrompt, { role, goal, sessionId: session.id });
-    }
+    // Skills and prompt enhancers are Strands plugins (AgentSkills / ContextInjector).
+    const systemPrompt = systemPromptFor(role, goal, { hasAttachments });
     const liveSession = this.sessions.get(session.id)!;
+    const providerId = resolved.model.includes('/')
+      ? resolved.model.slice(0, resolved.model.indexOf('/'))
+      : '';
+    const providerRow = this.providersSettings.providers.find((entry) => entry.id === providerId);
     const leaveToastQuiet = enterToastQuiet();
-    let result;
+    let result: { message: ChatMessage; success: boolean };
     try {
-      result = await runSpecialistLoop({
+      result = await sessionHost.runTurn({
+        sessionId: session.id,
+        text,
         role,
         systemPrompt,
-        history: liveSession.history,
-        compactionSummary: liveSession.compactionSummary,
-        resolved,
-        provider,
-        broker: this.tools,
-        refreshTools: () => refreshCommandTools(this.tools, role),
-        sessionId: session.id,
+        approvalMode: this.approvalMode,
+        memoryEnabled: this.memoryEnabled,
+        title: liveSession.title,
+        attachments: (liveSession.attachments ?? []).map((a) => ({
+          id: a.id,
+          name: a.name,
+          mime: a.mime,
+          kind: a.kind,
+        })),
+        model: {
+          modelId: resolved.model,
+          provider,
+          providerOptions: resolved.providerOptions,
+          effort: resolved.effort,
+          baseUrl: providerRow?.baseUrl?.trim() || undefined,
+          apiKey: providerRow?.apiKey,
+        },
         signal: input.signal,
         onPart: (part) => publish(TOPIC.messagePart, { sessionId: session.id, part }),
         onProgress: (update) => publish(TOPIC.modelProgress, { sessionId: session.id, ...update }),
+        ask: async (prompt) => {
+          const req = { toolName: String(prompt), args: {}, sessionId: session.id };
+          const action = this.permissionOverride
+            ? await this.permissionOverride(req)
+            : await this.requestPermission(req);
+          return action === 'allow';
+        },
+        promptEnhancers: this.promptEnhancers,
+        goal,
       });
     } finally {
       leaveToastQuiet();
@@ -470,11 +502,6 @@ export class AiRuntime {
 
     this.models.recordOutcome(role, resolved.model, resolved.effort, result.success);
     this.sessions.addMessage(session.id, result.message);
-
-    const aborted = Boolean(input.signal?.aborted);
-    if (!aborted && (this.sessions.get(session.id)?.history.length ?? 0) > AUTO_COMPACT_AFTER) {
-      await this.compactSession(session.id, COMPACT_KEEP_COUNT, input.signal);
-    }
 
     this.sessions.update(session.id, { status: 'idle' });
     publish(TOPIC.messageDone, { sessionId: session.id, message: result.message });
@@ -542,18 +569,15 @@ export class AiRuntime {
 
   private emitSessions(): void {
     const focusedId = this.sessions.focused()?.id ?? null;
-    projectInMemoryMountToFolder(focusedId);
     publish(TOPIC.sessionChanged, {
       sessions: this.sessions.list(),
       focusedId,
     });
   }
 
-  /** Live in-memory file refs that resolve payloads from the session store. */
+  /** Write attachment bytes under AI Sessions/<sessionId>/attachments/. */
   private mirrorAttachments(sessionId: string, attachments: SessionAttachment[]): Promise<void> {
-    return syncAttachmentsToWorkspace(sessionId, attachments, (attachmentId) =>
-      this.sessions.get(sessionId)?.attachments?.find((a) => a.id === attachmentId),
-    );
+    return syncAttachmentsToWorkspace(sessionId, attachments);
   }
 
   private async hydrateAll(): Promise<void> {
@@ -568,15 +592,12 @@ export class AiRuntime {
     for (const session of this.sessions.list()) {
       const list = session.attachments ?? [];
       if (list.length) {
-        const stamped = list.map((a) =>
-          a.path ? a : { ...a, path: attachmentUri(session.id, a) },
-        );
+        const stamped = list.map((a) => ({ ...a, path: attachmentUri(session.id, a) }));
         if (stamped.some((a, i) => a.path !== list[i]?.path)) {
           this.sessions.update(session.id, { attachments: stamped });
         }
         await this.mirrorAttachments(session.id, stamped).catch(() => undefined);
       }
-      await publishSpilledToolResults(session.id, session.history).catch(() => undefined);
     }
     this.emitSessions();
   }
@@ -607,13 +628,16 @@ export class AiRuntime {
       const saved = await loadPersisted<{
         sessions?: ReturnType<SessionRuntime['snapshot']>;
         approvalMode?: ToolApprovalMode;
+        memoryEnabled?: boolean;
         modelPolicy?: ModelPolicy;
       }>(PERSIST_KEY, PREVIOUS_PERSIST_KEY);
       if (!saved) return;
       if (saved.sessions) this.sessions.loadSnapshot(saved.sessions);
       if (saved.approvalMode && isToolApprovalMode(saved.approvalMode)) {
         this.approvalMode = saved.approvalMode;
-        this.tools.setApprovalMode(saved.approvalMode);
+      }
+      if (typeof saved.memoryEnabled === 'boolean') {
+        this.memoryEnabled = saved.memoryEnabled;
       }
       const policy = normalizeModelPolicy(saved.modelPolicy);
       if (policy) this.policy = policy;
@@ -627,6 +651,7 @@ export class AiRuntime {
       await persistenceService.persistObject(PERSIST_KEY, {
         sessions: this.sessions.snapshot(),
         approvalMode: this.approvalMode,
+        memoryEnabled: this.memoryEnabled,
         modelPolicy: this.policy,
       });
     } catch {

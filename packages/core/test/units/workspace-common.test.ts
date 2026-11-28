@@ -56,29 +56,7 @@ describe('filesys/common workspace restore behavior', () => {
         ? { folders: [{ type: 'remote-backend', data: { name: 'Remote Folder' } }] }
         : null
     );
-    const { WorkspaceService, Directory } = await import('../../src/core/filesys/common');
-
-    class TestDirectory extends Directory {
-      constructor(private readonly name: string) {
-        super();
-      }
-      getName(): string {
-        return this.name;
-      }
-      getParent() {
-        return undefined;
-      }
-      async listChildren() {
-        return [];
-      }
-      async getResource() {
-        return null;
-      }
-      touch(): void {}
-      async delete(): Promise<void> {}
-      async copyTo(): Promise<void> {}
-      async rename(): Promise<void> {}
-    }
+    const { WorkspaceService, TestDirectory } = await loadCommon();
 
     const service = new WorkspaceService();
     service.registerContribution({
@@ -96,4 +74,53 @@ describe('filesys/common workspace restore behavior', () => {
 
     expect(children[0].getName()).toBe('Recovered Folder');
   });
+
+  it('reuses a mounted singleton folder and reports a non-removable one', async () => {
+    const { WorkspaceService, TestDirectory } = await loadCommon();
+    const root = new TestDirectory('Sessions');
+    const connect = vi.fn(async () => root);
+
+    const service = new WorkspaceService();
+    service.registerContribution({
+      type: 'sessions',
+      name: 'Sessions',
+      singleton: true,
+      removable: false,
+      canHandle: (input) => input?.sessions === true,
+      connect,
+    });
+    await service.connectFolder({ sessions: true });
+    await service.connectFolder({ sessions: true });
+
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(await service.getFolderInfoForDirectory(root)).toMatchObject({ type: 'sessions', removable: false });
+  });
 });
+
+async function loadCommon() {
+  const common = await import('../../src/core/filesys/common');
+
+  class TestDirectory extends common.Directory {
+    constructor(private readonly name: string) {
+      super();
+    }
+    getName(): string {
+      return this.name;
+    }
+    getParent() {
+      return undefined;
+    }
+    async listChildren() {
+      return [];
+    }
+    async getResource() {
+      return null;
+    }
+    touch(): void {}
+    async delete(): Promise<void> {}
+    async copyTo(): Promise<void> {}
+    async rename(): Promise<void> {}
+  }
+
+  return { ...common, TestDirectory };
+}

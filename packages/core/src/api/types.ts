@@ -35,7 +35,8 @@ export type {
 } from '../core/contributionregistry';
 export type {
     Resource,
-    WorkspaceService
+    WorkspaceService,
+    WorkspaceContribution
 } from '../core/filesys';
 export type {
     EditorInput,

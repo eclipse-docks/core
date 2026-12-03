@@ -42,6 +42,7 @@ appLoaderService.registerApp(
       '@eclipse-docks/extension-pwa',
       '@eclipse-docks/extension-command-palette',
       '@eclipse-docks/extension-terminal',
+      '@eclipse-docks/extension-unkernel',
       '@eclipse-docks/extension-notebook',
       '@eclipse-docks/extension-python-runtime',
       '@eclipse-docks/extension-canvas',

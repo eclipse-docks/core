@@ -1,0 +1,84 @@
+# `@eclipse-docks/extension-unkernel`
+
+Boot an aarch64 Linux machine with [unkernel](https://github.com/pithings/unkernel) and attach a terminal. Alpine and Debian are built in. Another extension can register its own root disk and then create machines from it.
+
+Import the service from `@eclipse-docks/extension-unkernel/api`. The extension that contributes an image depends on this package.
+
+## Build a boot image
+
+The page boots an erofs or ext4 disk. The volume label is `kwroot`, the userspace is aarch64, and the browser reads the file with HTTP Range requests. The disk is mounted read-only. Writes go to that machine's own data disk.
+
+Start from the Alpine or Debian disk published for the same unkernel version this package depends on. That disk already boots and already starts the terminal. Add packages to its root and pack a new disk. Leave its init in place: `/sbin/init` and `/etc/inittab` on Alpine, `/usr/local/sbin/kw-init` on Debian. `/usr/bin/kwbox` and `/usr/lib/kw/` are not part of the disk. The kernel's base layer provides them.
+
+```sh
+ver=$(node -p "require('unkernel/package.json').version")
+curl -fsSL -o alpine.erofs "https://github.com/pithings/unkernel/releases/download/v${ver}/alpine.erofs"
+fsck.erofs --extract=root alpine.erofs
+docker run --rm --platform linux/arm64 -v "$PWD/root":/root alpine \
+  chroot /root apk add --no-cache python3
+tar -C root -cf root.tar .
+mkfs.erofs --tar=f --aufs -L kwroot python.erofs root.tar
+```
+
+`fsck.erofs` has to include the zstd decompressor. The published disk is compressed with it. `--platform linux/arm64` runs the package scripts, which are aarch64 even when the build machine is not. `--aufs` turns whiteout files into overlay metadata, and `--tar=f` reads a tar file, so save the archive before packing it.
+
+Debian is the same, starting from `debian.erofs` of that release and installing with `apt-get` inside that root. An ext4 disk with the same label and the same init boots too. The browser only downloads the finished file.
+
+### Simpler alternative
+
+A plain Alpine image is enough when the published disk's user and package setup are not needed. Busybox is already `/sbin/init`. Its stock `/etc/inittab` starts gettys on `tty1`–`tty6`, so replace that file with one that runs the base setup and keeps the terminal service running. `hvc0` has to be listed in `/etc/securetty`, or the console login is refused.
+
+`inittab`:
+
+```
+::sysinit:/usr/lib/kw/rc
+::sysinit:/usr/lib/kw/welcome
+::sysinit:/usr/lib/kw/net
+hvc0::respawn:/usr/bin/kwbox tty login
+::respawn:/usr/bin/kwbox tty serve
+::shutdown:/usr/lib/kw/shutdown
+```
+
+```dockerfile
+FROM alpine
+RUN apk add --no-cache python3
+COPY inittab /etc/inittab
+RUN grep -qx hvc0 /etc/securetty || echo hvc0 >> /etc/securetty
+```
+
+```sh
+docker build --platform linux/arm64 -t python-root .
+id=$(docker create --platform linux/arm64 python-root)
+docker export "$id" > root.tar
+docker rm "$id"
+mkfs.erofs --tar=f --aufs -L kwroot python.erofs root.tar
+```
+
+Debian's systemd does not read `inittab`. The base runs `/usr/local/sbin/kw-init` when that file is executable, so the same `kwbox` programs have to stay running there instead.
+
+Ship `python.erofs` inside the contributing extension and import it with `?url`, so the bundler emits it as a static asset. The dev server only proxies `alpine.erofs` and `debian.erofs` under `/unkernel/`. A custom image placed on that path is not served.
+
+## Register a boot image
+
+Call `registerBootImage` from the extension loader, before a user opens the new-machine dialog. `name` is the id stored on the machine. `label` is the text in the distro menu. Registering the same `name` again does nothing.
+
+```ts
+import imageUrl from './python.erofs?url';
+import { linuxService } from '@eclipse-docks/extension-unkernel/api';
+
+linuxService.registerBootImage({
+  name: 'python.image',
+  label: 'Python',
+  url: new URL(imageUrl, import.meta.url).href,
+});
+```
+
+The New machine dialog has a Distro menu. This extension registers Alpine and Debian, and each `registerBootImage` call adds one more entry, shown by its `label`. Create a machine with that image id. `exec` runs a program once and returns what it printed:
+
+```ts
+const machine = await linuxService.create('Python', 'python.image');
+const version = await linuxService.exec(machine.id, '/usr/bin/python3', ['--version']);
+console.log(version.stdout);
+```
+
+`spawn` is the form that keeps the program running. It returns a `GuestProcess` with `stdin`, `stdout`, and `stderr`, and the machine stays up when that process ends.

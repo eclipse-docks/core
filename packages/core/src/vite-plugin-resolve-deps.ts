@@ -546,12 +546,25 @@ export async function loadExtensionAutoVitePlugins(
   return plugins;
 }
 
+type PluginHook = (...args: never[]) => unknown;
+
+/** Vite drops plugins returned from a `config` hook, so extension plugins are invoked from here. */
+function pluginHook(plugin: Plugin, name: keyof Plugin): PluginHook | undefined {
+  const value = plugin[name];
+  if (typeof value === 'function') return value.bind(plugin) as PluginHook;
+  if (value && typeof value === 'object' && 'handler' in value && typeof value.handler === 'function') {
+    return value.handler.bind(plugin) as PluginHook;
+  }
+  return undefined;
+}
+
 export function resolveDepVersionsPlugin(
   options?: ResolveDepVersionsPluginOptions,
 ): Plugin {
   let appRoot = process.cwd();
   let extensionSideEffectsActive = false;
   let extensionImportPackages: string[] = [];
+  let autoPlugins: Plugin[] = [];
 
   return {
     name: 'resolve-dep-versions',
@@ -568,16 +581,16 @@ export function resolveDepVersionsPlugin(
           nestedDependencies: {},
           marketplaceCatalogUrls: undefined,
         };
-      const autoPlugins = await loadExtensionAutoVitePlugins(root, options);
+      autoPlugins = await loadExtensionAutoVitePlugins(root, options);
       return {
         define: {
           [RESOLVED_PACKAGE_INFO_KEY]: JSON.stringify(value),
         },
-        ...(autoPlugins.length > 0 ? { plugins: autoPlugins } : {}),
       };
     },
     configResolved(config) {
       appRoot = path.resolve(config.root ?? process.cwd());
+      for (const plugin of autoPlugins) pluginHook(plugin, 'configResolved')?.(config as never);
       const normalized = normalizeExtensionSideEffects(options?.extensionSideEffects);
       extensionSideEffectsActive = normalized !== null;
       if (!normalized) {
@@ -586,13 +599,41 @@ export function resolveDepVersionsPlugin(
       }
       extensionImportPackages = extensionPackagesForSideEffects(appRoot, options);
     },
-    resolveId(id) {
+    configureServer(server) {
+      const after: Array<() => void> = [];
+      for (const plugin of autoPlugins) {
+        const result = pluginHook(plugin, 'configureServer')?.(server as never);
+        if (typeof result === 'function') after.push(result as () => void);
+      }
+      return () => {
+        for (const run of after) run();
+      };
+    },
+    configurePreviewServer(server) {
+      const after: Array<() => void> = [];
+      for (const plugin of autoPlugins) {
+        const result = pluginHook(plugin, 'configurePreviewServer')?.(server as never);
+        if (typeof result === 'function') after.push(result as () => void);
+      }
+      return () => {
+        for (const run of after) run();
+      };
+    },
+    async resolveId(id, importer, options) {
+      for (const plugin of autoPlugins) {
+        const resolved = await pluginHook(plugin, 'resolveId')?.(id as never, importer as never, options as never);
+        if (resolved) return resolved as string;
+      }
       if (id === VIRTUAL_EXTENSION_IMPORTS) {
         return RESOLVED_VIRTUAL_EXTENSION_IMPORTS;
       }
       return undefined;
     },
-    load(id) {
+    async load(id) {
+      for (const plugin of autoPlugins) {
+        const loaded = await pluginHook(plugin, 'load')?.(id as never);
+        if (loaded != null) return loaded as string;
+      }
       if (id !== RESOLVED_VIRTUAL_EXTENSION_IMPORTS) {
         return null;
       }

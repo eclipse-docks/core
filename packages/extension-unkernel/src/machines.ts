@@ -1,0 +1,464 @@
+import { appSettings } from '@eclipse-docks/core';
+import {
+  BootError,
+  DiskInUseError,
+  OpfsUnavailableError,
+  checkSupport,
+  createKernel,
+  resetDataDisk,
+  type FsTree,
+  type KernelHandle,
+  type Pty,
+  type Subprocess,
+  type VsockListener,
+} from 'unkernel';
+import kernelUrl from 'unkernel/unkernel.wasm?url';
+import { bootImage, canonicalImageId } from './boot-image';
+import { connectedFolder } from './connected-folder';
+import { diskName, wispServerUrl } from './distro';
+import { DocksFs } from './docks-fs';
+import { guestMountPath, mountNameAllowed } from './mount-name';
+import { t } from './strings';
+
+const SETTINGS_KEY = 'extension-unkernel.machines';
+const DISK_VERSION = 'v1';
+const MEMORY_MIB = 512;
+const POWEROFF_MS = 8000;
+const SPAWN_ATTEMPTS = 40;
+
+export interface MachineRecord {
+  id: string;
+  name: string;
+  /** Name of the boot image this machine uses. */
+  image: string;
+  mounts: string[];
+}
+
+export type MachineState = 'stopped' | 'booting' | 'running';
+
+export interface GuestRunOptions {
+  args?: readonly string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  user?: string | number;
+  input?: string | Uint8Array;
+  timeout?: number;
+  signal?: AbortSignal;
+}
+
+type Listener = () => void;
+
+const machines = new Map<string, LinuxMachine>();
+const listeners = new Set<Listener>();
+let loading: Promise<void> | null = null;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function emit(): void {
+  for (const listener of listeners) listener();
+}
+
+function readRecord(value: unknown): MachineRecord | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Partial<MachineRecord> & { distro?: unknown };
+  if (typeof record.id !== 'string' || typeof record.name !== 'string') return null;
+  const raw = typeof record.image === 'string' ? record.image : record.distro;
+  const image = typeof raw === 'string' ? canonicalImageId(raw) : null;
+  if (!image) return null;
+  const mounts = Array.isArray(record.mounts)
+    ? record.mounts.filter((name): name is string => typeof name === 'string')
+    : [];
+  return { id: record.id, name: record.name, image, mounts };
+}
+
+async function save(): Promise<void> {
+  const saved = [...machines.values()].map((machine) => machine.record);
+  await appSettings.set(SETTINGS_KEY, { machines: saved });
+}
+
+async function load(): Promise<void> {
+  const raw = await appSettings.get(SETTINGS_KEY);
+  const list = raw && typeof raw === 'object' && Array.isArray((raw as { machines?: unknown }).machines)
+    ? (raw as { machines: unknown[] }).machines
+    : [];
+  machines.clear();
+  for (const item of list) {
+    const record = readRecord(item);
+    if (!record || machines.has(record.id)) continue;
+    machines.set(record.id, new LinuxMachine(record));
+  }
+}
+
+export function ensureMachines(): Promise<void> {
+  if (!loading) {
+    loading = load().catch((error) => {
+      loading = null;
+      throw error;
+    });
+  }
+  return loading;
+}
+
+export function listMachines(): LinuxMachine[] {
+  return [...machines.values()];
+}
+
+export function getMachine(id: string): LinuxMachine | undefined {
+  return machines.get(id);
+}
+
+export function subscribeMachines(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export async function createMachine(name: string, image: string): Promise<LinuxMachine> {
+  await ensureMachines();
+  const id = canonicalImageId(image);
+  if (!id || !bootImage(id)) throw new Error(String(t.IMAGE_MISSING));
+  const machine = new LinuxMachine({
+    id: crypto.randomUUID(),
+    name,
+    image: id,
+    mounts: [],
+  });
+  machines.set(machine.record.id, machine);
+  await save();
+  emit();
+  return machine;
+}
+
+export async function deleteMachine(id: string): Promise<void> {
+  await ensureMachines();
+  const machine = machines.get(id);
+  if (!machine || machine.state !== 'stopped') return;
+  machines.delete(id);
+  await save();
+  emit();
+  await removeDisk(diskName(id));
+}
+
+export function stopAllMachines(): void {
+  for (const machine of machines.values()) void machine.stop();
+}
+
+function failureMessage(error: unknown): string {
+  if (error instanceof BootError || error instanceof DiskInUseError || error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function isOpfsUnavailable(error: unknown): boolean {
+  return error instanceof OpfsUnavailableError;
+}
+
+function retrySpawn(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as Error & { code?: string }).code;
+  return code === 'ENODEV' || code === 'ETIMEDOUT' || code === 'ECONNREFUSED' || code === 'EAGAIN';
+}
+
+async function removeDisk(name: string): Promise<void> {
+  await resetDataDisk({ name, backend: 'idb' }).catch(() => undefined);
+  await removeOpfsDisk(name).catch(() => undefined);
+}
+
+async function removeOpfsDisk(name: string): Promise<void> {
+  if (!navigator.storage?.getDirectory) return;
+  const root = await navigator.storage.getDirectory();
+  const kw = await root.getDirectoryHandle('kwdisk');
+  await kw.removeEntry(`${name}-${DISK_VERSION}`, { recursive: true });
+}
+
+export class LinuxMachine {
+  state: MachineState = 'stopped';
+  error = '';
+  progress = '';
+  absentMounts: string[] = [];
+  private vm: KernelHandle | null = null;
+  private live = new Map<string, { unmount(): Promise<void> }>();
+  private starting: Promise<void> | null = null;
+  private abort: AbortController | null = null;
+
+  constructor(readonly record: MachineRecord) {}
+
+  private changed(): void {
+    emit();
+  }
+
+  private async kernel(): Promise<KernelHandle> {
+    await this.start();
+    if (this.state !== 'running' || !this.vm) throw new Error(this.error || String(t.MACHINE_STOPPED));
+    return this.vm;
+  }
+
+  private async retrying<T>(run: (vm: KernelHandle) => Promise<T>): Promise<T> {
+    let last: unknown;
+    for (let attempt = 0; attempt < SPAWN_ATTEMPTS; attempt += 1) {
+      const vm = await this.kernel();
+      try {
+        return await run(vm);
+      } catch (error) {
+        last = error;
+        if (this.state !== 'running' || !retrySpawn(error)) break;
+        await delay(250);
+      }
+    }
+    throw last instanceof Error ? last : new Error(String(last ?? 'spawn failed'));
+  }
+
+  async start(): Promise<void> {
+    if (this.state === 'running') return;
+    if (this.starting) return this.starting;
+    this.starting = this.boot().finally(() => {
+      this.starting = null;
+    });
+    return this.starting;
+  }
+
+  async stop(): Promise<void> {
+    if (this.state === 'booting') {
+      this.abort?.abort();
+      return;
+    }
+    const vm = this.vm;
+    if (!vm) {
+      this.state = 'stopped';
+      this.changed();
+      return;
+    }
+    try {
+      await Promise.race([vm.exec('poweroff'), delay(POWEROFF_MS)]);
+    } catch {
+      // The guest may already be exiting.
+    }
+    try {
+      await vm.stop();
+    } catch {
+      // stop() rejects once the kernel has already exited.
+    }
+  }
+
+  spawnShell(cols: number, rows: number): Promise<Pty> {
+    return this.retrying((vm) => vm.spawn(undefined, undefined, { cols, rows }));
+  }
+
+  spawnProcess(file: string, options: GuestRunOptions = {}): Promise<Subprocess> {
+    return this.retrying((vm) => vm.spawn(file, options.args, {
+      pty: false,
+      cwd: options.cwd,
+      env: options.env,
+      user: options.user,
+      signal: options.signal,
+    }));
+  }
+
+  exec(file: string, args: readonly string[] = [], options: GuestRunOptions = {}) {
+    return this.retrying((vm) => vm.exec(file, [...args], {
+      cwd: options.cwd,
+      env: options.env,
+      user: options.user,
+      input: options.input,
+      signal: options.signal,
+    }));
+  }
+
+  connect(port: number, options: GuestRunOptions = {}) {
+    return this.retrying((vm) => vm.connect(port, {
+      timeout: options.timeout,
+      signal: options.signal,
+    }));
+  }
+
+  async listen(port: number): Promise<VsockListener> {
+    const vm = await this.kernel();
+    if (!vm.vsock) throw new Error('This machine has no host channel.');
+    return vm.vsock.listen(port);
+  }
+
+  async mountFiles(path: string, files: FsTree): Promise<{ unmount(): Promise<void> }> {
+    const vm = await this.kernel();
+    const mounted = await vm.mount(path, files);
+    return { unmount: () => mounted.unmount() };
+  }
+
+  async mountFolder(name: string): Promise<void> {
+    if (!mountNameAllowed(name) || this.record.mounts.includes(name)) return;
+    const folder = await connectedFolder(name);
+    if (!folder) return;
+    if (this.vm && this.state === 'running') {
+      const handle = await this.vm.mount(guestMountPath(name), new DocksFs(folder));
+      this.live.set(name, handle);
+    }
+    this.record.mounts = [...this.record.mounts, name];
+    this.absentMounts = this.absentMounts.filter((item) => item !== name);
+    await save();
+    this.changed();
+  }
+
+  async unmountFolder(name: string): Promise<void> {
+    const handle = this.live.get(name) ?? this.vm?.mounts.get(guestMountPath(name));
+    if (handle) {
+      try {
+        await handle.unmount();
+      } catch (error) {
+        const code = error instanceof Error ? (error as Error & { code?: string }).code : undefined;
+        this.error = code === 'EBUSY' ? t.UNMOUNT_BUSY : failureMessage(error);
+        this.changed();
+        return;
+      }
+      this.live.delete(name);
+    }
+    this.record.mounts = this.record.mounts.filter((item) => item !== name);
+    this.absentMounts = this.absentMounts.filter((item) => item !== name);
+    await save();
+    this.changed();
+  }
+
+  async refreshAbsent(): Promise<void> {
+    const absent: string[] = [];
+    for (const name of this.record.mounts) {
+      if (!mountNameAllowed(name) || !await connectedFolder(name)) absent.push(name);
+    }
+    this.absentMounts = absent;
+    this.changed();
+  }
+
+  private async boot(): Promise<void> {
+    this.state = 'booting';
+    this.error = '';
+    this.progress = '';
+    this.changed();
+    const support = await checkSupport();
+    if (!support.ok) {
+      this.fail(support.problems.join('\n'));
+      throw new Error(this.error);
+    }
+    this.abort = new AbortController();
+    try {
+      const vm = await this.openKernel(this.abort.signal);
+      if (this.abort.signal.aborted) {
+        await vm.stop().catch(() => undefined);
+        this.finishStopped();
+        return;
+      }
+      this.vm = vm;
+      this.rememberMounts(vm);
+      this.state = 'running';
+      this.drainConsole(vm);
+      this.changed();
+      void vm.exited.then(() => {
+        if (this.vm !== vm) return;
+        this.vm = null;
+        this.live.clear();
+        this.finishStopped();
+      });
+    } catch (error) {
+      if (this.abort.signal.aborted) {
+        this.finishStopped();
+        return;
+      }
+      this.fail(failureMessage(error));
+      throw error;
+    }
+  }
+
+  private async openKernel(signal: AbortSignal): Promise<KernelHandle> {
+    const mounts = await this.folderMounts();
+    try {
+      return await this.create(signal, mounts, 'opfs');
+    } catch (error) {
+      if (!isOpfsUnavailable(error) || signal.aborted) throw error;
+      return this.create(signal, mounts, 'idb');
+    }
+  }
+
+  private imageUrl(): string {
+    const image = bootImage(this.record.image);
+    if (!image) throw new Error(String(t.IMAGE_MISSING));
+    return image.url;
+  }
+
+  private create(
+    signal: AbortSignal,
+    mounts: Record<string, DocksFs>,
+    backend: 'opfs' | 'idb',
+  ): Promise<KernelHandle> {
+    return createKernel({
+      worker: true,
+      kernel: kernelUrl,
+      distro: this.imageUrl(),
+      memoryMiB: MEMORY_MIB,
+      signal,
+      mounts,
+      net: {
+        kind: 'net',
+        backend: { kind: 'wisp', servers: wispServerUrl() },
+      },
+      disks: [{
+        kind: 'data',
+        template: 'bundled',
+        backend,
+        name: diskName(this.record.id),
+      }],
+      onProgress: (progress) => {
+        this.progress = progress.stage;
+        this.changed();
+      },
+    });
+  }
+
+  private rememberMounts(vm: KernelHandle): void {
+    this.live.clear();
+    for (const [path, handle] of vm.mounts) {
+      if (!path.startsWith('/mnt/')) continue;
+      this.live.set(path.slice('/mnt/'.length), handle);
+    }
+  }
+
+  private drainConsole(vm: KernelHandle): void {
+    const reader = vm.output.getReader();
+    void (async () => {
+      try {
+        while (true) {
+          const { done } = await reader.read();
+          if (done) break;
+        }
+      } catch {
+        // The console stream ends with the kernel.
+      }
+    })();
+  }
+
+  private async folderMounts(): Promise<Record<string, DocksFs>> {
+    const mounts: Record<string, DocksFs> = {};
+    const absent: string[] = [];
+    this.live.clear();
+    for (const name of this.record.mounts) {
+      const folder = mountNameAllowed(name) ? await connectedFolder(name) : undefined;
+      if (!folder) {
+        absent.push(name);
+        continue;
+      }
+      mounts[guestMountPath(name)] = new DocksFs(folder);
+    }
+    this.absentMounts = absent;
+    return mounts;
+  }
+
+  private fail(message: string): void {
+    this.error = message;
+    this.vm = null;
+    this.live.clear();
+    this.finishStopped();
+  }
+
+  private finishStopped(): void {
+    this.state = 'stopped';
+    this.progress = '';
+    this.changed();
+  }
+}

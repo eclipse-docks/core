@@ -16,6 +16,7 @@
     "@eclipse-docks/extension-catalog": "*",
     "@eclipse-docks/extension-command-palette": "*",
     "@eclipse-docks/extension-terminal": "*",
+    "@eclipse-docks/extension-unkernel": "*",
     "@eclipse-docks/extension-cereusdb": "*",
     "@eclipse-docks/extension-dataviewer": "*",
     "@eclipse-docks/extension-duckdb": "*",

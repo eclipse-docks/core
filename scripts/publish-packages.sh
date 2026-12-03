@@ -10,12 +10,27 @@
 #   ./scripts/publish-packages.sh -p extension-pwa [VERSION]
 #
 # Runs `npm login` first (interactive), then version bumps, build, and publish.
+# With no display, login and publish print their URLs instead of opening a browser.
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+in_wsl() {
+  [[ -n "${WSL_DISTRO_NAME:-}" ]] || grep -qi microsoft /proc/version
+}
+
+npm_browser=()
+if in_wsl && command -v wslview >/dev/null; then
+  npm_browser=(--browser wslview)
+elif in_wsl && command -v powershell.exe >/dev/null; then
+  npm_browser=(--browser "powershell.exe -NoProfile -Command Start-Process")
+elif [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
+  echo "No browser on this machine. Open the URLs below on a machine that has one."
+  npm_browser=(--no-browser)
+fi
+
 echo "Log in to npm (required before publish)."
-npm login
+npm login "${npm_browser[@]}"
 echo ""
 
 PACKAGE=""
@@ -108,7 +123,7 @@ for pkg in "${PUBLISH_PKGS[@]}"; do
     continue
   fi
   echo "  Publishing $pkg..."
-  (cd "$pkg" && npm publish --access public)
+  (cd "$pkg" && npm publish --access public "${npm_browser[@]}")
   published=$((published + 1))
 done
 

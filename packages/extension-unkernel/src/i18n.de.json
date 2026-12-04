@@ -28,5 +28,8 @@
   "MACHINE_STOPPED": "Die Maschine wurde gestoppt.\r\n",
   "BOOTING": "Start",
   "PROFILE_LABEL": "Linux",
+  "SETTINGS_LINUX": "Linux",
+  "WISP_SERVERS": "Wisp-Server",
+  "WISP_SERVERS_DESC": "WebSocket-Adressen, die eine Maschine für ihr Netz ausprobiert. Verbunden wird mit dem Server, der zuerst antwortet. Eine leere Liste verwendet den Server dieser Seite. Die Änderung gilt beim nächsten Start.",
   "UNMOUNT_BUSY": "Der Gast verwendet diesen Ordner noch."
 }

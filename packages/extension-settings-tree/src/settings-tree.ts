@@ -216,7 +216,17 @@ export class DocksSettingsTree extends DocksPart {
 
         let rows: SettingRow[];
 
-        if (isArray) {
+        if (this.isStringList(containerSchema)) {
+            const segment = path.split('.').pop() ?? path;
+            rows = [{
+                key: segment,
+                path,
+                title: containerSchema?.title ?? segment,
+                description: containerSchema?.description ?? '',
+                schema: containerSchema,
+                value: containerValue,
+            }];
+        } else if (isArray) {
             const arr = containerValue as unknown[];
             const flat: SettingRow[] = [];
             arr.forEach((item, index) => {
@@ -249,13 +259,14 @@ export class DocksSettingsTree extends DocksPart {
                 }
             });
             rows = flat;
-        } else if (valueObj !== null) {
+        } else if (valueObj !== null || containerSchema?.properties) {
             const schemaProps = containerSchema?.properties;
-            const keys = schemaProps ? Object.keys(schemaProps) : Object.keys(valueObj);
+            const stored = valueObj ?? {};
+            const keys = schemaProps ? Object.keys(schemaProps) : Object.keys(stored);
             rows = keys.map(key => {
                 const subPath = `${path}.${key}`;
                 const propSchema = schemaProps?.[key];
-                const value = valueObj[key];
+                const value = stored[key];
                 return {
                     key,
                     path: subPath,
@@ -404,6 +415,8 @@ export class DocksSettingsTree extends DocksPart {
             `;
         }
 
+        if (this.isStringList(schema)) return this.renderStringList(row);
+
         const isObjectOrArray = current !== null && typeof current === 'object';
         if (isObjectOrArray && !schema && DocksSettingsTree.isRecord(current)) {
             return this.renderObjectFields(row.path, current, 0);
@@ -419,6 +432,56 @@ export class DocksSettingsTree extends DocksPart {
             `;
         }
         return this.renderPrimitiveControl(row, current);
+    }
+
+    private isStringList(schema: SettingsJsonSchema | undefined): boolean {
+        return schema?.type === 'array' && schema.items?.type === 'string';
+    }
+
+    private stringList(row: SettingRow): string[] {
+        const stored = this.getValueAtPath(row.path);
+        if (Array.isArray(stored)) return stored.map((item) => (typeof item === 'string' ? item : ''));
+        const fallback = row.schema?.default;
+        if (Array.isArray(fallback)) return fallback.filter((item): item is string => typeof item === 'string');
+        return [];
+    }
+
+    private writeStringList(row: SettingRow, urls: string[], refresh: boolean): void {
+        this.setAtInMemory(row.path, urls);
+        if (refresh) {
+            this.refreshAfterEdit();
+            return;
+        }
+        if (!this.isDirty()) this.markDirty(true);
+    }
+
+    private renderStringList(row: SettingRow): TemplateResult {
+        const items = this.stringList(row);
+        return html`
+            <div class="string-list">
+                ${items.map((item, index) => html`
+                    <div class="string-list-row">
+                        <wa-input
+                            .value=${item}
+                            placeholder="wss://"
+                            size="s"
+                            @input=${(e: Event) => {
+                                const urls = this.stringList(row).slice();
+                                urls[index] = (e.target as HTMLInputElement).value;
+                                this.writeStringList(row, urls, false);
+                            }}>
+                        </wa-input>
+                        <docks-command
+                            size="s"
+                            icon="trash"
+                            title="Remove"
+                            .action=${() => this.writeStringList(row, this.stringList(row).filter((_, i) => i !== index), true)}>
+                        </docks-command>
+                    </div>
+                `)}
+                <docks-command size="s" icon="plus" title="Add" .action=${() => this.writeStringList(row, [...this.stringList(row), ''], true)}>Add</docks-command>
+            </div>
+        `;
     }
 
     private renderPrimitiveControl(row: SettingRow, current: unknown): TemplateResult {
@@ -844,6 +907,24 @@ export class DocksSettingsTree extends DocksPart {
             margin-left: 8px;
             padding-left: 8px;
             border-left: 2px solid var(--wa-color-neutral-85);
+        }
+
+        .string-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            width: 100%;
+        }
+
+        .string-list-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .string-list-row wa-input {
+            flex: 1;
+            min-width: 0;
         }
 
         .toolbar-search {

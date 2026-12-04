@@ -56,7 +56,7 @@ mkfs.erofs --tar=f --aufs -L kwroot python.erofs root.tar
 
 Debian's systemd does not read `inittab`. The base runs `/usr/local/sbin/kw-init` when that file is executable, so the same `kwbox` programs have to stay running there instead.
 
-Ship `python.erofs` inside the contributing extension and import it with `?url`, so the bundler emits it as a static asset. The dev server only proxies `alpine.erofs` and `debian.erofs` under `/unkernel/`. A custom image placed on that path is not served.
+Ship `python.erofs` inside the contributing extension and import it with `?url`, so the bundler emits it as a static asset. The app build downloads Alpine and Debian into `unkernel/` in the output, so a static host can serve them. The dev server and `vite preview` proxy those two paths and serve the Wisp socket at `unkernel/wisp/`. A static host has no process that can accept that socket. In Settings, under Linux, Wisp servers is the list a machine races; leave it empty to use the socket on this page. The list is read the next time a machine starts. A custom image placed under `/unkernel/` is not served.
 
 ## Register a boot image
 

@@ -15,7 +15,8 @@ import {
 import kernelUrl from 'unkernel/unkernel.wasm?url';
 import { bootImage, canonicalImageId } from './boot-image';
 import { connectedFolder } from './connected-folder';
-import { diskName, wispServerUrl } from './distro';
+import { diskName } from './distro';
+import { wispServers } from './wisp-servers';
 import { DocksFs } from './docks-fs';
 import { guestMountPath, mountNameAllowed } from './mount-name';
 import { t } from './strings';
@@ -382,11 +383,12 @@ export class LinuxMachine {
     return image.url;
   }
 
-  private create(
+  private async create(
     signal: AbortSignal,
     mounts: Record<string, DocksFs>,
     backend: 'opfs' | 'idb',
   ): Promise<KernelHandle> {
+    const servers = await wispServers();
     return createKernel({
       worker: true,
       kernel: kernelUrl,
@@ -396,7 +398,7 @@ export class LinuxMachine {
       mounts,
       net: {
         kind: 'net',
-        backend: { kind: 'wisp', servers: wispServerUrl() },
+        backend: { kind: 'wisp', servers },
       },
       disks: [{
         kind: 'data',

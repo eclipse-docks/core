@@ -22,6 +22,7 @@ export interface SettingsJsonSchema {
     description?: string;
     default?: unknown;
     enum?: readonly unknown[] | unknown[];
+    items?: SettingsJsonSchema;
     properties?: Record<string, SettingsJsonSchema>;
     /** Extension: category sort order (only meaningful on top-level property schemas). */
     order?: number;

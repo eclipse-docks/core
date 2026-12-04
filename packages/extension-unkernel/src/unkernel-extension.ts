@@ -3,9 +3,12 @@ import { html } from '@eclipse-docks/core/externals/lit';
 import { registerTerminalProfile } from '@eclipse-docks/extension-terminal/api';
 import { distroUrl } from './distro';
 import { linuxService } from './linux-service';
+import { registerWispServerSetting } from './wisp-servers';
 import './machines-view';
 import { t } from './strings';
 import { LINUX_PROFILE_ID, createLinuxSession } from './unkernel-session';
+
+registerWispServerSetting();
 
 linuxService.registerBootImage({ name: 'unkernel.image.alpine', label: 'Alpine', url: distroUrl('alpine') });
 linuxService.registerBootImage({ name: 'unkernel.image.debian', label: 'Debian', url: distroUrl('debian') });

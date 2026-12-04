@@ -1,15 +1,17 @@
+import path from 'node:path';
 import { createRequire } from 'node:module';
 import net from 'node:net';
 import { Readable } from 'node:stream';
 import type { Duplex } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Plugin, PreviewServer, ViteDevServer } from 'vite';
+import type { Plugin, PreviewServer, ResolvedConfig, UserConfig, ViteDevServer } from 'vite';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
+import { DISTRO_FILES, publishDistroImages } from './distro-files';
 import { WISP_CLOSE_CLEAN, WISP_CLOSE_NETWORK, WISP_CLOSE_REFUSED, WISP_CLOSE_TIMEOUT, WISP_CLOSE_UNREACHABLE, openWispSession } from './wisp-session';
 
 const require = createRequire(import.meta.url);
-const DISTRO_FILES = new Set(['alpine.erofs', 'debian.erofs']);
+const DISTRO_FILE_SET = new Set<string>(DISTRO_FILES);
 
 function unkernelVersion(): string {
   const pkg = require('unkernel/package.json') as { version: string };
@@ -52,7 +54,7 @@ function serveDistro(req: IncomingMessage, res: ServerResponse, next: () => void
     next();
     return;
   }
-  if (!DISTRO_FILES.has(relative)) {
+  if (!DISTRO_FILE_SET.has(relative)) {
     res.statusCode = 404;
     res.end();
     return;
@@ -134,6 +136,7 @@ type AssetServer = {
 /** Proxies the published distro images, and carries guest TCP over a same-origin Wisp socket. */
 export function unkernelDistroPlugin(): Plugin {
   let base = '/';
+  let buildConfig: ResolvedConfig | undefined;
   const mount = (server: AssetServer) => {
     const resolved = server.config.base || base;
     server.middlewares.use((req, res, next) => serveDistro(req, res, next, resolved));
@@ -146,8 +149,19 @@ export function unkernelDistroPlugin(): Plugin {
   };
   return {
     name: 'docks-unkernel-distro',
+    config(config): UserConfig {
+      const pageBase = typeof config.base === 'string' && config.base.length > 0 ? config.base : '/';
+      return { define: { __ECLIPSE_DOCKS_UNKERNEL_BASE__: JSON.stringify(pageBase) } };
+    },
     configResolved(config) {
       base = config.base;
+      buildConfig = config;
+    },
+    async closeBundle() {
+      if (!buildConfig || buildConfig.command !== 'build' || buildConfig.build.write === false) return;
+      const outDir = path.resolve(buildConfig.root, buildConfig.build.outDir);
+      buildConfig.logger.info('Copying unkernel boot images into the build');
+      await publishDistroImages(outDir, buildConfig.cacheDir, unkernelVersion());
     },
     configureServer(server) {
       mount(server);

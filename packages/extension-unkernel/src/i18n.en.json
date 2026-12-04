@@ -28,5 +28,8 @@
   "MACHINE_STOPPED": "The machine stopped.\r\n",
   "BOOTING": "Booting",
   "PROFILE_LABEL": "Linux",
+  "SETTINGS_LINUX": "Linux",
+  "WISP_SERVERS": "Wisp servers",
+  "WISP_SERVERS_DESC": "WebSocket addresses a machine races for its network. The first one that connects is used. An empty list uses the server on this page. A change applies the next time a machine starts.",
   "UNMOUNT_BUSY": "The guest is still using this folder."
 }

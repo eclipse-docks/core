@@ -582,11 +582,18 @@ export function resolveDepVersionsPlugin(
           marketplaceCatalogUrls: undefined,
         };
       autoPlugins = await loadExtensionAutoVitePlugins(root, options);
-      return {
-        define: {
-          [RESOLVED_PACKAGE_INFO_KEY]: JSON.stringify(value),
-        },
+      const define: Record<string, string> = {
+        [RESOLVED_PACKAGE_INFO_KEY]: JSON.stringify(value),
       };
+      for (const plugin of autoPlugins) {
+        const result = await pluginHook(plugin, 'config')?.(config as never);
+        const extra = result && typeof result === 'object' && 'define' in result ? result.define : undefined;
+        if (!extra || typeof extra !== 'object') continue;
+        for (const [key, entry] of Object.entries(extra)) {
+          if (typeof entry === 'string') define[key] = entry;
+        }
+      }
+      return { define };
     },
     configResolved(config) {
       appRoot = path.resolve(config.root ?? process.cwd());
@@ -608,6 +615,9 @@ export function resolveDepVersionsPlugin(
       return () => {
         for (const run of after) run();
       };
+    },
+    async closeBundle() {
+      for (const plugin of autoPlugins) await pluginHook(plugin, 'closeBundle')?.();
     },
     configurePreviewServer(server) {
       const after: Array<() => void> = [];

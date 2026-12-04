@@ -1,0 +1,1 @@
+export{t as conf,n as language}from"./typescript-BBSfqiRK-8Ploq9jX.js";

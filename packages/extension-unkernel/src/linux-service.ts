@@ -6,6 +6,7 @@ import {
   bootImages,
   registerBootImage,
   type BootImageContribution,
+  type BootImageHardware,
 } from './boot-image';
 import {
   createMachine,
@@ -20,7 +21,7 @@ import {
 } from './machines';
 import { t } from './strings';
 
-export type { BootImageContribution, MachineState };
+export type { BootImageContribution, BootImageHardware, MachineState };
 
 export interface LinuxMachine {
   readonly id: string;
@@ -122,7 +123,7 @@ export interface LinuxService {
   registerBootImage(image: BootImageContribution): void;
   bootImages(): readonly BootImageContribution[];
   bootImage(id: string): BootImageContribution | undefined;
-  create(name: string, image: string): Promise<LinuxMachine>;
+  create(name: string, image: string, hardware?: BootImageHardware): Promise<LinuxMachine>;
   delete(id: string): Promise<void>;
   start(id: string): Promise<void>;
   stop(id: string): Promise<void>;
@@ -238,8 +239,8 @@ class LinuxMachines implements LinuxService {
     return bootImage(id);
   }
 
-  async create(name: string, image: string): Promise<LinuxMachine> {
-    return describe(await createMachine(name, image));
+  async create(name: string, image: string, hardware?: BootImageHardware): Promise<LinuxMachine> {
+    return describe(await createMachine(name, image, hardware));
   }
 
   delete(id: string): Promise<void> {

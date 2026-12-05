@@ -13,7 +13,7 @@ import {
   type VsockListener,
 } from 'unkernel';
 import kernelUrl from 'unkernel/unkernel.wasm?url';
-import { bootImage, canonicalImageId } from './boot-image';
+import { DEFAULT_DISK_MIB, bootCpus, bootDiskBytes, bootImage, bootMemory, canonicalImageId, hardwareProblem, storedHardware, type BootImageHardware } from './boot-image';
 import { connectedFolder } from './connected-folder';
 import { diskName } from './distro';
 import { wispServers } from './wisp-servers';
@@ -23,7 +23,6 @@ import { t } from './strings';
 
 const SETTINGS_KEY = 'extension-unkernel.machines';
 const DISK_VERSION = 'v1';
-const MEMORY_MIB = 512;
 const POWEROFF_MS = 8000;
 const SPAWN_ATTEMPTS = 40;
 
@@ -32,6 +31,8 @@ export interface MachineRecord {
   name: string;
   /** Name of the boot image this machine uses. */
   image: string;
+  /** Hardware chosen for this machine. Omitted fields come from the boot image. */
+  hardware?: BootImageHardware;
   mounts: string[];
 }
 
@@ -71,7 +72,8 @@ function readRecord(value: unknown): MachineRecord | null {
   const mounts = Array.isArray(record.mounts)
     ? record.mounts.filter((name): name is string => typeof name === 'string')
     : [];
-  return { id: record.id, name: record.name, image, mounts };
+  const hardware = storedHardware(record.hardware);
+  return { id: record.id, name: record.name, image, mounts, ...(hardware ? { hardware } : {}) };
 }
 
 async function save(): Promise<void> {
@@ -115,15 +117,21 @@ export function subscribeMachines(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
-export async function createMachine(name: string, image: string): Promise<LinuxMachine> {
+export async function createMachine(name: string, image: string, hardware?: BootImageHardware): Promise<LinuxMachine> {
   await ensureMachines();
   const id = canonicalImageId(image);
   if (!id || !bootImage(id)) throw new Error(String(t.IMAGE_MISSING));
+  const problem = hardwareProblem(hardware);
+  if (problem === 'order') throw new Error(String(t.RAM_ORDER));
+  if (problem === 'disk') throw new Error(String(t.DISK_INVALID({ min: String(DEFAULT_DISK_MIB) })));
+  if (problem) throw new Error(String(t.HARDWARE_INVALID));
+  const chosen = storedHardware(hardware);
   const machine = new LinuxMachine({
     id: crypto.randomUUID(),
     name,
     image: id,
     mounts: [],
+    ...(chosen ? { hardware: chosen } : {}),
   });
   machines.set(machine.record.id, machine);
   await save();
@@ -388,12 +396,18 @@ export class LinuxMachine {
     mounts: Record<string, DocksFs>,
     backend: 'opfs' | 'idb',
   ): Promise<KernelHandle> {
+    const image = bootImage(this.record.image);
     const servers = await wispServers();
+    const memory = bootMemory(image, this.record.hardware);
+    const cpus = bootCpus(image, this.record.hardware);
+    const diskBytes = bootDiskBytes(image, this.record.hardware);
     return createKernel({
       worker: true,
       kernel: kernelUrl,
       distro: this.imageUrl(),
-      memoryMiB: MEMORY_MIB,
+      memoryMiB: memory.memoryMiB,
+      ...(memory.memoryFallbackMiB ? { memoryFallbackMiB: memory.memoryFallbackMiB } : {}),
+      ...(cpus !== undefined ? { cpus } : {}),
       signal,
       mounts,
       net: {
@@ -405,6 +419,7 @@ export class LinuxMachine {
         template: 'bundled',
         backend,
         name: diskName(this.record.id),
+        ...(diskBytes !== undefined ? { size: diskBytes } : {}),
       }],
       onProgress: (progress) => {
         this.progress = progress.stage;

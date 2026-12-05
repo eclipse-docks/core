@@ -312,7 +312,7 @@ export class DocksMachinesView extends DocksPart {
   private async create(): Promise<void> {
     const input = await askNewMachine();
     if (!input) return;
-    const machine = await linuxService.create(input.name, input.image);
+    const machine = await linuxService.create(input.name, input.image, input.hardware);
     this.selection = { kind: 'machine', id: machine.id };
   }
 

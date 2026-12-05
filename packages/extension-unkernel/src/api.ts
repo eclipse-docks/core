@@ -4,6 +4,7 @@ export {
   type LinuxMachine,
   type MachineState,
   type BootImageContribution,
+  type BootImageHardware,
   type GuestProcess,
   type GuestSpawnOptions,
   type GuestExit,

@@ -70,8 +70,11 @@ linuxService.registerBootImage({
   name: 'python.image',
   label: 'Python',
   url: new URL(imageUrl, import.meta.url).href,
+  hardware: { initialMiB: 256, maxMiB: 1024, cpus: 2, diskMiB: 8192 },
 });
 ```
+
+`hardware` is optional. Without it a machine asks for 512 MiB and one CPU. `initialMiB` is the least RAM the image boots with. `maxMiB` is what the machine asks for when the host can allocate it; otherwise it boots at `initialMiB`. The kernel reads that size once at boot and does not grow it later. Either memory field may be omitted. `initialMiB` cannot be greater than `maxMiB`. `cpus` is how many CPUs an SMP kernel gets; each one runs in its own thread. A single-CPU kernel ignores it. Leave `cpus` out to boot with one. `diskMiB` is the persistent data disk. The bundled disk is 4096 MiB and never shrinks, so a smaller value is rejected. A larger value grows the disk the next time the machine starts, and the guest grows its file system at boot. Leave `diskMiB` out to keep the bundled size. The New machine dialog starts from these values. Changing them there applies to that machine only, including the next time it starts. A machine created before this choice follows the image.
 
 The New machine dialog has a Distro menu. This extension registers Alpine and Debian, and each `registerBootImage` call adds one more entry, shown by its `label`. Create a machine with that image id. `exec` runs a program once and returns what it printed:
 

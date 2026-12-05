@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Directory, File, FileContentType, MemoryRootDirectory } from '@eclipse-docks/core';
+import { mountableFolderNames } from '../src/connected-folder';
 import { DocksFs } from '../src/docks-fs';
 import { mountNameAllowed } from '../src/mount-name';
 
@@ -39,6 +40,14 @@ describe('mount names', () => {
     expect(mountNameAllowed('..')).toBe(false);
     expect(mountNameAllowed('a/b')).toBe(false);
     expect(mountNameAllowed('a\0b')).toBe(false);
+  });
+
+  it('leaves a mounted guest filesystem out of /mnt', () => {
+    expect(mountableFolderNames([
+      { name: 'notes', type: 'memory' },
+      { name: 'test', type: 'linux-guest' },
+      { name: 'a/b', type: 'memory' },
+    ])).toEqual(['notes']);
   });
 });
 

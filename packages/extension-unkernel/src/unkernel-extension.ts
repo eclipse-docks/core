@@ -4,6 +4,7 @@ import { registerTerminalProfile } from '@eclipse-docks/extension-terminal/api';
 import { distroUrl } from './distro';
 import { linuxService } from './linux-service';
 import { registerWispServerSetting } from './wisp-servers';
+import './guest-workspace';
 import './machines-view';
 import { t } from './strings';
 import { LINUX_PROFILE_ID, createLinuxSession } from './unkernel-session';

@@ -429,6 +429,8 @@ export interface WorkspaceContribution {
     connect(input: any): Promise<Directory>;
     restore?(data: any): Promise<Directory | undefined>;
     persist?(workspace: Directory): Promise<any>;
+    /** Connected for this page only. Left out of the saved folder list. */
+    ephemeral?: boolean;
 }
 
 interface PersistedWorkspaceData {
@@ -633,8 +635,11 @@ export class WorkspaceService {
     }
 
     private async persistFolders(): Promise<void> {
-        // Ephemeral backends (in-memory) stay connected for the page lifetime only.
-        const durable = this.folders.filter((f) => f.type !== 'in-memory');
+        // Ephemeral backends stay connected for the page lifetime only.
+        const durable = this.folders.filter((folder) => {
+            if (folder.type === 'in-memory') return false;
+            return !this.contributions.get(folder.type)?.ephemeral;
+        });
         const toPersist = durable.length > 0
             ? { folders: durable.map(f => ({ type: f.type, data: f.data })) }
             : null;

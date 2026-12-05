@@ -19,6 +19,7 @@ import {
 } from '@eclipse-docks/core/externals/lit';
 import { terminalService } from '@eclipse-docks/extension-terminal/api';
 import { connectedFolderNames } from './connected-folder';
+import { isMachineFilesystemMounted, mountMachineFilesystem, unmountMachineFilesystem } from './guest-workspace';
 import { linuxService, type LinuxMachine, type MachineState } from './linux-service';
 import { askMountFolder, askNewMachine } from './machine-dialogs';
 import { LINUX_PROFILE_ID } from './unkernel-session';
@@ -144,9 +145,16 @@ export class DocksMachinesView extends DocksPart {
     }
     const stopped = machine.state === 'stopped';
     const active = machine.state === 'running' || machine.state === 'booting';
+    const filesystem = isMachineFilesystemMounted(machine.id);
     return html`
       ${renderDropdownItem({ icon: 'terminal', label: t.ATTACH_TERMINAL, action: () => void this.attach() })}
       ${renderDropdownItem({ icon: 'folder-plus', label: t.MOUNT_FOLDER, action: () => void this.mount() })}
+      ${renderDropdownItem({
+        icon: filesystem ? 'eject' : 'hard-drive',
+        label: filesystem ? t.UNMOUNT_FILESYSTEM : t.MOUNT_FILESYSTEM,
+        disabled: machine.state !== 'running',
+        action: () => void this.mountFilesystem(),
+      })}
       ${renderDropdownItem({ icon: 'play', label: t.START, disabled: !stopped, action: () => void this.start() })}
       ${renderDropdownItem({ icon: 'power-off', label: t.STOP, disabled: !active, action: () => void this.stop() })}
       ${renderDropdownItem({ icon: 'trash', label: t.DELETE, disabled: !stopped, action: () => void this.deleteSelected() })}
@@ -336,6 +344,16 @@ export class DocksMachinesView extends DocksPart {
     const machine = this.selectedMachine();
     if (!machine) return;
     await linuxService.stop(machine.id);
+  }
+
+  private async mountFilesystem(): Promise<void> {
+    const machine = this.selectedMachine();
+    if (!machine || machine.state !== 'running') return;
+    const action = isMachineFilesystemMounted(machine.id)
+      ? unmountMachineFilesystem(machine.id)
+      : mountMachineFilesystem(machine.id);
+    await action.catch(() => undefined);
+    this.requestUpdate();
   }
 
   private async mount(): Promise<void> {

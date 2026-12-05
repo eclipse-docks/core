@@ -41,6 +41,8 @@ export interface GuestSpawnOptions {
   env?: Record<string, string>;
   user?: string | number;
   signal?: AbortSignal;
+  /** When false, fail if the machine is not already running. */
+  boot?: boolean;
 }
 
 export interface GuestExit {
@@ -66,11 +68,14 @@ export interface GuestExecOptions {
   user?: string | number;
   input?: string | Uint8Array;
   signal?: AbortSignal;
+  encoding?: 'utf8' | 'buffer';
+  /** When false, fail if the machine is not already running. */
+  boot?: boolean;
 }
 
 export interface GuestExecResult {
-  stdout: string;
-  stderr: string;
+  stdout: string | Uint8Array;
+  stderr: string | Uint8Array;
   exitCode: number | null;
   signal: number | null;
 }
@@ -278,7 +283,15 @@ class LinuxMachines implements LinuxService {
   }
 
   exec(id: string, file: string, args?: readonly string[], options?: GuestExecOptions): Promise<GuestExecResult> {
-    return this.use(id, (machine) => machine.exec(file, args, options));
+    return this.use(id, async (machine) => {
+      const result = await machine.exec(file, args, options);
+      return {
+        stdout: result.stdout,
+        stderr: result.stderr,
+        exitCode: result.exitCode,
+        signal: result.signal,
+      };
+    });
   }
 
   async connect(id: string, port: number, options?: GuestConnectOptions): Promise<GuestSocket> {

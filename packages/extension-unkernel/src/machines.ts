@@ -46,6 +46,9 @@ export interface GuestRunOptions {
   input?: string | Uint8Array;
   timeout?: number;
   signal?: AbortSignal;
+  encoding?: 'utf8' | 'buffer';
+  /** When false, fail if the machine is not already running. */
+  boot?: boolean;
 }
 
 type Listener = () => void;
@@ -198,16 +201,16 @@ export class LinuxMachine {
     emit();
   }
 
-  private async kernel(): Promise<KernelHandle> {
-    await this.start();
+  private async kernel(boot = true): Promise<KernelHandle> {
+    if (boot) await this.start();
     if (this.state !== 'running' || !this.vm) throw new Error(this.error || String(t.MACHINE_STOPPED));
     return this.vm;
   }
 
-  private async retrying<T>(run: (vm: KernelHandle) => Promise<T>): Promise<T> {
+  private async retrying<T>(run: (vm: KernelHandle) => Promise<T>, boot = true): Promise<T> {
     let last: unknown;
     for (let attempt = 0; attempt < SPAWN_ATTEMPTS; attempt += 1) {
-      const vm = await this.kernel();
+      const vm = await this.kernel(boot);
       try {
         return await run(vm);
       } catch (error) {
@@ -262,17 +265,21 @@ export class LinuxMachine {
       env: options.env,
       user: options.user,
       signal: options.signal,
-    }));
+    }), options.boot !== false);
   }
 
   exec(file: string, args: readonly string[] = [], options: GuestRunOptions = {}) {
-    return this.retrying((vm) => vm.exec(file, [...args], {
+    const common = {
       cwd: options.cwd,
       env: options.env,
       user: options.user,
       input: options.input,
       signal: options.signal,
-    }));
+    };
+    return this.retrying(async (vm) => {
+      if (options.encoding === 'buffer') return vm.exec(file, [...args], { ...common, encoding: 'buffer' });
+      return vm.exec(file, [...args], common);
+    }, options.boot !== false);
   }
 
   connect(port: number, options: GuestRunOptions = {}) {

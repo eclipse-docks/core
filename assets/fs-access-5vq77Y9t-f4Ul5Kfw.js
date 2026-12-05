@@ -1,0 +1,1 @@
+export{V as FileSysDirHandleResource}from"./canvas-bridge-core.js-B2t6E7Ku.js";

@@ -1,1 +1,0 @@
-export{V as FileSysDirHandleResource}from"./canvas-bridge-core.js-DOUyuflE.js";

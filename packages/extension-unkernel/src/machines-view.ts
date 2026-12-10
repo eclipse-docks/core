@@ -203,8 +203,39 @@ export class DocksMachinesView extends DocksPart {
       white-space: nowrap;
     }
 
+    .tree-mount {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      column-gap: 0.4rem;
+      row-gap: 0.1rem;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .tree-mount-folder {
+      font-weight: var(--wa-font-weight-semibold, 600);
+      color: var(--wa-color-success-on-quiet);
+    }
+
+    .tree-mount-target {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 0.3rem;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .tree-mount-arrow {
+      color: var(--wa-color-text-quiet);
+      font-size: var(--wa-font-size-s);
+    }
+
     .tree-mount-path {
-      white-space: normal;
+      min-width: 0;
+      font-family: var(--wa-font-family-code, ui-monospace, monospace);
+      font-size: var(--wa-font-size-s);
+      color: var(--wa-color-brand-on-quiet);
       overflow-wrap: anywhere;
     }
 
@@ -272,9 +303,12 @@ export class DocksMachinesView extends DocksPart {
       >
         <div class="tree-item-rows">
           <div class="tree-item-label-row">
-            <span class="tree-label">
-              <span class="tree-label-text tree-mount-path">${mount.path}</span>
-              ${this.tag(mount.folder)}
+            <span class="tree-mount">
+              <span class="tree-mount-folder">${mount.folder}</span>
+              <span class="tree-mount-target">
+                <span class="tree-mount-arrow">→</span>
+                <span class="tree-mount-path">${mount.path}</span>
+              </span>
               ${missing ? this.tag(String(t.MISSING_FOLDER)) : nothing}
             </span>
           </div>

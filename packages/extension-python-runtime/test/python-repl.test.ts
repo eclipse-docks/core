@@ -153,6 +153,50 @@ describe('Python REPL backend', () => {
     expect(await submit('warn')).toBe('warn\r\n\x1b[31mbad\x1b[0m\r\n>>> ');
   });
 
+  it('keeps each stdout line on its own row', async () => {
+    const pyenv = new host.PyEnv();
+    let stdout: ((text: string) => void) | undefined;
+    pyenv.setStdoutCallback.mockImplementation((cb?: (text: string) => void) => {
+      stdout = cb;
+    });
+    pyenv.execCode.mockImplementation(async () => {
+      stdout?.('one');
+      stdout?.('two');
+      return { result: undefined };
+    });
+    const backend = new PythonReplBackend({ pyenv: pyenv as never });
+    const chunks = outputOf(backend);
+    await backend.open();
+    chunks.length = 0;
+
+    backend.handleInput('grid');
+    backend.handleInput('\r');
+    await vi.waitFor(() => expect(chunks.join('')).toContain('>>> '));
+    expect(chunks.join('')).toBe('grid\r\none\r\ntwo\r\n>>> ');
+  });
+
+  it('keeps a cursor-next-line sequence as the row break', async () => {
+    const pyenv = new host.PyEnv();
+    let stdout: ((text: string) => void) | undefined;
+    pyenv.setStdoutCallback.mockImplementation((cb?: (text: string) => void) => {
+      stdout = cb;
+    });
+    pyenv.execCode.mockImplementation(async () => {
+      stdout?.('one\x1b[E');
+      stdout?.('two\x1b[E');
+      return { result: undefined };
+    });
+    const backend = new PythonReplBackend({ pyenv: pyenv as never });
+    const chunks = outputOf(backend);
+    await backend.open();
+    chunks.length = 0;
+
+    backend.handleInput('grid');
+    backend.handleInput('\r');
+    await vi.waitFor(() => expect(chunks.join('')).toContain('>>> '));
+    expect(chunks.join('')).toBe('grid\r\none\x1b[Etwo\x1b[E>>> ');
+  });
+
   it('prints execution failures and ignores input while a line is running', async () => {
     const pyenv = new host.PyEnv();
     let release: (value: unknown) => void = () => undefined;

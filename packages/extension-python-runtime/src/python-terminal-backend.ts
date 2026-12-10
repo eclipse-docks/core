@@ -96,7 +96,7 @@ export class PythonReplBackend implements TerminalBackend {
   private emit(data: string): void {
     for (const cb of this.writeCallbacks) cb(data);
     if (data.length > 0) {
-      this.atLineStart = /[\r\n]$/.test(data);
+      this.atLineStart = /[\r\n]$/.test(data) || data.endsWith('\x1b[E');
     }
   }
 
@@ -136,8 +136,21 @@ export class PythonReplBackend implements TerminalBackend {
   }
 
   private attachStreams(): void {
-    this.pyenv?.setStdoutCallback((text) => this.emit(text));
-    this.pyenv?.setStderrCallback((text) => this.emit(`\x1b[31m${text}\x1b[0m`));
+    this.pyenv?.setStdoutCallback((text) => this.emit(this.terminalLine(text)));
+    this.pyenv?.setStderrCallback((text) => this.emit(this.terminalError(text)));
+  }
+
+  private terminalLine(text: string): string {
+    // Batched Pyodide stdout drops the newline that ended the line.
+    if (text.endsWith('\x1b[E') || text.endsWith('\n')) return text;
+    return `${text}\r\n`;
+  }
+
+  private terminalError(text: string): string {
+    const moved = text.endsWith('\x1b[E');
+    const body = moved ? text.slice(0, -3) : text.replace(/\n$/, '');
+    const end = moved ? '\x1b[E' : '\r\n';
+    return `\x1b[31m${body}\x1b[0m${end}`;
   }
 
   setDimensions(_dimensions: { cols: number; rows: number }): void {}

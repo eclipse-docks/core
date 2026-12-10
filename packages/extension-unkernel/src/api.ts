@@ -2,6 +2,7 @@ export {
   linuxService,
   type LinuxService,
   type LinuxMachine,
+  type FolderMount,
   type MachineState,
   type BootImageContribution,
   type BootImageHardware,

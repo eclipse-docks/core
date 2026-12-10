@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { Directory, File, FileContentType, MemoryRootDirectory } from '@eclipse-docks/core';
 import { mountableFolderNames } from '../src/connected-folder';
 import { DocksFs } from '../src/docks-fs';
-import { mountNameAllowed } from '../src/mount-name';
+import {
+  defaultGuestMountPath,
+  guestMountPath,
+  mountNameAllowed,
+  mountPathsConflict,
+  storedMounts,
+} from '../src/mount-name';
 
 function codeOf(error: unknown): string {
   if (error instanceof Error && 'code' in error) return String((error as { code?: string }).code);
@@ -40,6 +46,29 @@ describe('mount names', () => {
     expect(mountNameAllowed('..')).toBe(false);
     expect(mountNameAllowed('a/b')).toBe(false);
     expect(mountNameAllowed('a\0b')).toBe(false);
+  });
+
+  it('accepts an absolute guest path and keeps older mounts under /mnt', () => {
+    expect(guestMountPath('/mnt/./notes/')).toBe('/mnt/notes');
+    expect(guestMountPath('/home/user/src')).toBe('/home/user/src');
+    expect(guestMountPath('/mnt/My Folder')).toBe('/mnt/My Folder');
+    expect(guestMountPath('/')).toBeUndefined();
+    expect(guestMountPath('notes')).toBeUndefined();
+    expect(guestMountPath('/mnt/../etc')).toBeUndefined();
+    expect(guestMountPath('/mnt/a,b')).toBeUndefined();
+    expect(defaultGuestMountPath('notes')).toBe('/mnt/notes');
+    expect(mountPathsConflict('/mnt', '/mnt/notes')).toBe(true);
+    expect(mountPathsConflict('/mnt', '/mnt2')).toBe(false);
+    expect(storedMounts([
+      'notes',
+      { folder: 'src', path: '/work/' },
+      { folder: 'bad', path: '/' },
+      { folder: 'nested', path: '/work/src' },
+      'a/b',
+    ])).toEqual([
+      { folder: 'notes', path: '/mnt/notes' },
+      { folder: 'src', path: '/work' },
+    ]);
   });
 
   it('leaves a mounted guest filesystem out of /mnt', () => {

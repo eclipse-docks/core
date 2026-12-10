@@ -19,7 +19,10 @@ import {
   type LinuxMachine as MachineRuntime,
   type MachineState,
 } from './machines';
+import type { FolderMount } from './mount-name';
 import { t } from './strings';
+
+export type { FolderMount };
 
 export type { BootImageContribution, BootImageHardware, MachineState };
 
@@ -31,7 +34,7 @@ export interface LinuxMachine {
   readonly state: MachineState;
   readonly error: string;
   readonly progress: string;
-  readonly mounts: readonly string[];
+  readonly mounts: readonly FolderMount[];
   readonly absentMounts: readonly string[];
 }
 
@@ -133,8 +136,9 @@ export interface LinuxService {
   start(id: string): Promise<void>;
   stop(id: string): Promise<void>;
   stopAll(): void;
-  mountFolder(id: string, name: string): Promise<void>;
-  unmountFolder(id: string, name: string): Promise<void>;
+  /** Attach a connected workspace folder at `path` in the guest. */
+  mountFolder(id: string, folder: string, path: string): Promise<void>;
+  unmountFolder(id: string, path: string): Promise<void>;
   refreshMounts(): Promise<void>;
   /** Run `file` on stdin, stdout and stderr pipes. Boots the machine first. */
   spawn(id: string, file: string, options?: GuestSpawnOptions): Promise<GuestProcess>;
@@ -264,12 +268,12 @@ class LinuxMachines implements LinuxService {
     stopAllMachines();
   }
 
-  mountFolder(id: string, name: string): Promise<void> {
-    return this.use(id, (machine) => machine.mountFolder(name));
+  mountFolder(id: string, folder: string, path: string): Promise<void> {
+    return this.use(id, (machine) => machine.mountFolder(folder, path));
   }
 
-  unmountFolder(id: string, name: string): Promise<void> {
-    return this.use(id, (machine) => machine.unmountFolder(name));
+  unmountFolder(id: string, path: string): Promise<void> {
+    return this.use(id, (machine) => machine.unmountFolder(path));
   }
 
   async refreshMounts(): Promise<void> {

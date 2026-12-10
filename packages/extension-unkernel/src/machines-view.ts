@@ -26,7 +26,7 @@ import { LINUX_PROFILE_ID } from './unkernel-session';
 import { t } from './strings';
 
 type MachineNode = { kind: 'machine'; id: string };
-type MountNode = { kind: 'mount'; machineId: string; name: string };
+type MountNode = { kind: 'mount'; machineId: string; path: string };
 type Selection = MachineNode | MountNode;
 
 type TreeItem = HTMLElement & { getAttribute(name: string): string | null };
@@ -51,9 +51,9 @@ function selectionFromItem(item: TreeItem): Selection | null {
   }
   if (kind === 'mount') {
     const machineId = item.getAttribute('data-machine');
-    const name = item.getAttribute('data-name');
-    if (!machineId || !name) return null;
-    return { kind: 'mount', machineId, name };
+    const path = item.getAttribute('data-path');
+    if (!machineId || !path) return null;
+    return { kind: 'mount', machineId, path };
   }
   return null;
 }
@@ -203,6 +203,11 @@ export class DocksMachinesView extends DocksPart {
       white-space: nowrap;
     }
 
+    .tree-mount-path {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
     .tree-tag {
       font-size: var(--wa-font-size-xs);
     }
@@ -247,28 +252,29 @@ export class DocksMachinesView extends DocksPart {
           </div>
           ${machine.error ? html`<div class="tree-item-detail-row tree-item-error-text">${machine.error}</div>` : nothing}
         </div>
-        ${machine.mounts.map((name) => this.renderMount(machine, name))}
+        ${machine.mounts.map((mount) => this.renderMount(machine, mount))}
       </wa-tree-item>
     `;
   }
 
-  private renderMount(machine: LinuxMachine, name: string) {
+  private renderMount(machine: LinuxMachine, mount: LinuxMachine['mounts'][number]) {
     const selected = this.selection?.kind === 'mount'
       && this.selection.machineId === machine.id
-      && this.selection.name === name;
-    const missing = machine.absentMounts.includes(name);
+      && this.selection.path === mount.path;
+    const missing = machine.absentMounts.includes(mount.path);
     return html`
       <wa-tree-item
         data-kind="mount"
         data-machine=${machine.id}
-        data-name=${name}
+        data-path=${mount.path}
         ?selected=${selected}
         @dblclick=${this.nobubble(() => undefined)}
       >
         <div class="tree-item-rows">
           <div class="tree-item-label-row">
             <span class="tree-label">
-              <span class="tree-label-text">${name}</span>
+              <span class="tree-label-text tree-mount-path">${mount.path}</span>
+              ${this.tag(mount.folder)}
               ${missing ? this.tag(String(t.MISSING_FOLDER)) : nothing}
             </span>
           </div>
@@ -359,19 +365,21 @@ export class DocksMachinesView extends DocksPart {
   private async mount(): Promise<void> {
     const machine = this.selectedMachine();
     if (!machine) return;
-    const available = (await connectedFolderNames()).filter((name) => !machine.mounts.includes(name));
-    const chosen = await askMountFolder(available);
+    const chosen = await askMountFolder(
+      await connectedFolderNames(),
+      machine.mounts.map((mount) => mount.path),
+    );
     if (!chosen) return;
-    await linuxService.mountFolder(machine.id, chosen).catch(() => undefined);
+    await linuxService.mountFolder(machine.id, chosen.folder, chosen.path).catch(() => undefined);
   }
 
   private async unmount(): Promise<void> {
     if (this.selection?.kind !== 'mount') return;
     const id = this.selection.machineId;
-    const name = this.selection.name;
-    await linuxService.unmountFolder(id, name).catch(() => undefined);
+    const path = this.selection.path;
+    await linuxService.unmountFolder(id, path).catch(() => undefined);
     const machine = linuxService.machine(id);
-    if (this.selection?.kind === 'mount' && machine && !machine.mounts.includes(name)) {
+    if (this.selection?.kind === 'mount' && machine && !machine.mounts.some((mount) => mount.path === path)) {
       this.selection = { kind: 'machine', id };
     }
   }

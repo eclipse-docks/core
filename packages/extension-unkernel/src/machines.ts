@@ -18,7 +18,13 @@ import { connectedFolder } from './connected-folder';
 import { diskName } from './distro';
 import { wispServers } from './wisp-servers';
 import { DocksFs } from './docks-fs';
-import { guestMountPath, mountNameAllowed } from './mount-name';
+import {
+  guestMountPath,
+  mountNameAllowed,
+  mountPathsConflict,
+  storedMounts,
+  type FolderMount,
+} from './mount-name';
 import { t } from './strings';
 
 const SETTINGS_KEY = 'extension-unkernel.machines';
@@ -33,7 +39,7 @@ export interface MachineRecord {
   image: string;
   /** Hardware chosen for this machine. Omitted fields come from the boot image. */
   hardware?: BootImageHardware;
-  mounts: string[];
+  mounts: FolderMount[];
 }
 
 export type MachineState = 'stopped' | 'booting' | 'running';
@@ -72,9 +78,7 @@ function readRecord(value: unknown): MachineRecord | null {
   const raw = typeof record.image === 'string' ? record.image : record.distro;
   const image = typeof raw === 'string' ? canonicalImageId(raw) : null;
   if (!image) return null;
-  const mounts = Array.isArray(record.mounts)
-    ? record.mounts.filter((name): name is string => typeof name === 'string')
-    : [];
+  const mounts = storedMounts(record.mounts);
   const hardware = storedHardware(record.hardware);
   return { id: record.id, name: record.name, image, mounts, ...(hardware ? { hardware } : {}) };
 }
@@ -301,22 +305,29 @@ export class LinuxMachine {
     return { unmount: () => mounted.unmount() };
   }
 
-  async mountFolder(name: string): Promise<void> {
-    if (!mountNameAllowed(name) || this.record.mounts.includes(name)) return;
-    const folder = await connectedFolder(name);
-    if (!folder) return;
+  async mountFolder(folderName: string, guestPath: string): Promise<void> {
+    if (!mountNameAllowed(folderName)) return;
+    const path = guestMountPath(guestPath);
+    if (!path || this.record.mounts.some((mount) => mountPathsConflict(mount.path, path))) return;
+    if (!await connectedFolder(folderName)) return;
+    const mount: FolderMount = { folder: folderName, path };
+    if (this.state === 'booting' && this.starting) await this.starting;
     if (this.vm && this.state === 'running') {
-      const handle = await this.vm.mount(guestMountPath(name), new DocksFs(folder));
-      this.live.set(name, handle);
+      try {
+        await this.attachOne(this.vm, mount);
+      } catch (error) {
+        this.error = failureMessage(error);
+        this.changed();
+        return;
+      }
     }
-    this.record.mounts = [...this.record.mounts, name];
-    this.absentMounts = this.absentMounts.filter((item) => item !== name);
+    this.record.mounts = [...this.record.mounts, mount];
     await save();
     this.changed();
   }
 
-  async unmountFolder(name: string): Promise<void> {
-    const handle = this.live.get(name) ?? this.vm?.mounts.get(guestMountPath(name));
+  async unmountFolder(path: string): Promise<void> {
+    const handle = this.live.get(path) ?? this.vm?.mounts.get(path);
     if (handle) {
       try {
         await handle.unmount();
@@ -326,18 +337,18 @@ export class LinuxMachine {
         this.changed();
         return;
       }
-      this.live.delete(name);
+      this.live.delete(path);
     }
-    this.record.mounts = this.record.mounts.filter((item) => item !== name);
-    this.absentMounts = this.absentMounts.filter((item) => item !== name);
+    this.record.mounts = this.record.mounts.filter((mount) => mount.path !== path);
+    this.absentMounts = this.absentMounts.filter((item) => item !== path);
     await save();
     this.changed();
   }
 
   async refreshAbsent(): Promise<void> {
     const absent: string[] = [];
-    for (const name of this.record.mounts) {
-      if (!mountNameAllowed(name) || !await connectedFolder(name)) absent.push(name);
+    for (const mount of this.record.mounts) {
+      if (!mountNameAllowed(mount.folder) || !await connectedFolder(mount.folder)) absent.push(mount.path);
     }
     this.absentMounts = absent;
     this.changed();
@@ -362,7 +373,14 @@ export class LinuxMachine {
         return;
       }
       this.vm = vm;
-      this.rememberMounts(vm);
+      await this.attachMounts(vm);
+      if (this.abort.signal.aborted) {
+        await vm.stop().catch(() => undefined);
+        this.vm = null;
+        this.live.clear();
+        this.finishStopped();
+        return;
+      }
       this.state = 'running';
       this.drainConsole(vm);
       this.changed();
@@ -383,12 +401,11 @@ export class LinuxMachine {
   }
 
   private async openKernel(signal: AbortSignal): Promise<KernelHandle> {
-    const mounts = await this.folderMounts();
     try {
-      return await this.create(signal, mounts, 'opfs');
+      return await this.create(signal, 'opfs');
     } catch (error) {
       if (!isOpfsUnavailable(error) || signal.aborted) throw error;
-      return this.create(signal, mounts, 'idb');
+      return this.create(signal, 'idb');
     }
   }
 
@@ -400,7 +417,6 @@ export class LinuxMachine {
 
   private async create(
     signal: AbortSignal,
-    mounts: Record<string, DocksFs>,
     backend: 'opfs' | 'idb',
   ): Promise<KernelHandle> {
     const image = bootImage(this.record.image);
@@ -416,7 +432,6 @@ export class LinuxMachine {
       ...(memory.memoryFallbackMiB ? { memoryFallbackMiB: memory.memoryFallbackMiB } : {}),
       ...(cpus !== undefined ? { cpus } : {}),
       signal,
-      mounts,
       net: {
         kind: 'net',
         backend: { kind: 'wisp', servers },
@@ -435,12 +450,42 @@ export class LinuxMachine {
     });
   }
 
-  private rememberMounts(vm: KernelHandle): void {
+  private async attachMounts(vm: KernelHandle): Promise<void> {
     this.live.clear();
-    for (const [path, handle] of vm.mounts) {
-      if (!path.startsWith('/mnt/')) continue;
-      this.live.set(path.slice('/mnt/'.length), handle);
+    const absent: string[] = [];
+    for (const mount of [...this.record.mounts]) {
+      if (this.abort?.signal.aborted) return;
+      const folder = mountNameAllowed(mount.folder) ? await connectedFolder(mount.folder) : undefined;
+      if (!folder) {
+        absent.push(mount.path);
+        continue;
+      }
+      try {
+        await this.ensureMountPoint(vm, mount.path);
+        this.live.set(mount.path, await vm.mount(mount.path, new DocksFs(folder)));
+      } catch (error) {
+        this.error = failureMessage(error);
+      }
     }
+    this.absentMounts = absent;
+  }
+
+  private async attachOne(vm: KernelHandle, mount: FolderMount): Promise<void> {
+    const folder = mountNameAllowed(mount.folder) ? await connectedFolder(mount.folder) : undefined;
+    if (!folder) {
+      if (!this.absentMounts.includes(mount.path)) this.absentMounts = [...this.absentMounts, mount.path];
+      return;
+    }
+    await this.ensureMountPoint(vm, mount.path);
+    this.live.set(mount.path, await vm.mount(mount.path, new DocksFs(folder)));
+    this.absentMounts = this.absentMounts.filter((item) => item !== mount.path);
+  }
+
+  private async ensureMountPoint(vm: KernelHandle, path: string): Promise<void> {
+    const result = await vm.exec('mkdir', ['-p', '--', path], { user: 'root' });
+    if (result.exitCode === 0) return;
+    const detail = (result.stderr || result.stdout).trim();
+    throw new Error(detail || `mkdir ${path} failed`);
   }
 
   private drainConsole(vm: KernelHandle): void {
@@ -455,22 +500,6 @@ export class LinuxMachine {
         // The console stream ends with the kernel.
       }
     })();
-  }
-
-  private async folderMounts(): Promise<Record<string, DocksFs>> {
-    const mounts: Record<string, DocksFs> = {};
-    const absent: string[] = [];
-    this.live.clear();
-    for (const name of this.record.mounts) {
-      const folder = mountNameAllowed(name) ? await connectedFolder(name) : undefined;
-      if (!folder) {
-        absent.push(name);
-        continue;
-      }
-      mounts[guestMountPath(name)] = new DocksFs(folder);
-    }
-    this.absentMounts = absent;
-    return mounts;
   }
 
   private fail(message: string): void {

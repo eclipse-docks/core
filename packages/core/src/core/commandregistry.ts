@@ -117,6 +117,33 @@ function formatCommandResultForLog(value: unknown): string {
     }
 }
 
+function sanitizeCommandValueForLog(value: unknown, depth = 0): unknown {
+    if (depth > 4) return "…";
+    if (value === null || value === undefined) return value;
+    if (typeof value === "string") {
+        return value.length > 120 ? `${value.slice(0, 120)}… (${value.length} chars)` : value;
+    }
+    if (typeof value !== "object") return value;
+    if (Array.isArray(value)) {
+        return value.slice(0, 10).map((entry) => sanitizeCommandValueForLog(entry, depth + 1));
+    }
+    const sanitized: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+        sanitized[key] = sanitizeCommandValueForLog(entry, depth + 1);
+    }
+    return sanitized;
+}
+
+function formatCommandParamsForLog(params: ExecuteParams | undefined): string {
+    if (!params) return "";
+    try {
+        const s = JSON.stringify(sanitizeCommandValueForLog(params));
+        return s.length > 500 ? `${s.slice(0, 500)}…` : s;
+    } catch {
+        return "[unserializable params]";
+    }
+}
+
 export class CommandStack {
     //private stack: any[] = []
 
@@ -176,7 +203,7 @@ export class CommandRegistry {
         }
 
         const command = this.getCommand(commandId);
-        const paramsStr = context.params ? ` params: ${JSON.stringify(context.params)}` : '';
+        const paramsStr = context.params ? ` params: ${formatCommandParamsForLog(context.params)}` : '';
         logger.debug(`[CommandRegistry] Executing command: ${commandId}${command ? ` (${command.name})` : ''}${paramsStr}`);
 
         // Handlers are already sorted by ranking, so iterate in order

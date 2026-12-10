@@ -8,6 +8,8 @@ Import the service from `@eclipse-docks/extension-unkernel/api`. The extension t
 
 The page boots an erofs or ext4 disk. The volume label is `kwroot`, the userspace is aarch64, and the browser reads the file with HTTP Range requests. The disk is mounted read-only. Writes go to that machine's own data disk.
 
+Mount folder attaches a connected workspace folder at a path chosen in the guest. The path is remembered for the next start, and a missing directory is created. A folder mounted before paths were stored stays at `/mnt/<name>`.
+
 While a machine is running, its context menu can connect that machine's root as a workspace folder. The folder lasts for this page only and disconnects when the machine stops. File commands in that folder run as root.
 
 Start from the Alpine or Debian disk published for the same unkernel version this package depends on. That disk already boots and already starts the terminal. Add packages to its root and pack a new disk. Leave its init in place: `/sbin/init` and `/etc/inittab` on Alpine, `/usr/local/sbin/kw-init` on Debian. `/usr/bin/kwbox` and `/usr/lib/kw/` are not part of the disk. The kernel's base layer provides them.

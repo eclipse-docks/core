@@ -1,7 +1,13 @@
 import { html, render } from '@eclipse-docks/core/externals/lit';
 import { DEFAULT_DISK_MIB, bootCpus, bootMemory, type BootImageHardware } from './boot-image';
 import { linuxService } from './linux-service';
+import { defaultGuestMountPath, guestMountPath, mountPathsConflict } from './mount-name';
 import { t } from './strings';
+
+export interface MountChoice {
+  folder: string;
+  path: string;
+}
 
 export interface NewMachineInput {
   name: string;
@@ -196,30 +202,89 @@ export function askNewMachine(): Promise<NewMachineInput | null> {
   });
 }
 
-export function askMountFolder(names: string[]): Promise<string | null> {
+export function askMountFolder(names: string[], taken: readonly string[]): Promise<MountChoice | null> {
   const host = document.createElement('div');
   mountDialog(host);
+  let folder = names[0] ?? '';
+  let path = folder ? defaultGuestMountPath(folder) : '';
+  let error = '';
   let settled = false;
+  let redrawing = false;
 
   return new Promise((resolve) => {
-    const finish = (value: string | null) => {
+    const finish = (value: MountChoice | null) => {
       if (settled) return;
       settled = true;
       removeDialog(host);
       resolve(value);
     };
 
-    render(html`
-      <wa-dialog open label=${t.MOUNT_TITLE} @wa-hide=${() => finish(null)}>
-        <div style="display: flex; flex-direction: column; gap: var(--wa-space-xs); min-width: 16rem;">
-          ${names.length === 0
-            ? html`<div>${t.NO_FOLDERS}</div>`
-            : names.map((name) => html`
-                <wa-button variant="neutral" @click=${() => finish(name)}>${name}</wa-button>
-              `)}
-        </div>
-        <wa-button slot="footer" variant="neutral" @click=${() => finish(null)}>${t.CANCEL}</wa-button>
-      </wa-dialog>
-    `, host);
+    const draw = () => {
+      redrawing = true;
+      render(html`
+        <wa-dialog open label=${t.MOUNT_TITLE} @wa-hide=${(event: Event) => {
+          if (event.target !== event.currentTarget || redrawing) return;
+          finish(null);
+        }}>
+          <div style="display: flex; flex-direction: column; gap: var(--wa-space-m); min-width: 18rem;">
+            ${names.length === 0
+              ? html`<div>${t.NO_FOLDERS}</div>`
+              : html`
+                <wa-select
+                  label=${t.FOLDER}
+                  .value=${folder}
+                  @change=${(event: Event) => {
+                    const value = (event.target as { value?: string }).value ?? '';
+                    if (!names.includes(value) || value === folder) return;
+                    if (path === defaultGuestMountPath(folder)) path = defaultGuestMountPath(value);
+                    folder = value;
+                    error = '';
+                    draw();
+                  }}
+                >
+                  ${names.map((name) => html`<wa-option value=${name}>${name}</wa-option>`)}
+                </wa-select>
+                <wa-input
+                  data-field="path"
+                  label=${t.MOUNT_PATH}
+                  hint=${t.MOUNT_PATH_HINT}
+                  .value=${path}
+                  @input=${(event: Event) => { path = (event.target as { value?: string }).value ?? ''; }}
+                ></wa-input>
+                ${error ? html`<div style="color: var(--wa-color-danger-on-quiet);">${error}</div>` : ''}
+              `}
+          </div>
+          <wa-button slot="footer" variant="neutral" @click=${() => finish(null)}>${t.CANCEL}</wa-button>
+          ${names.length === 0 ? '' : html`
+            <wa-button
+              slot="footer"
+              variant="brand"
+              @click=${() => {
+                path = fieldValue(host, 'path');
+                const select = host.querySelector('wa-select') as { value?: string } | null;
+                const chosen = select?.value ?? '';
+                if (!names.includes(chosen)) return;
+                folder = chosen;
+                const guestPath = guestMountPath(path);
+                if (!guestPath) {
+                  error = String(t.MOUNT_PATH_INVALID);
+                  draw();
+                  return;
+                }
+                if (taken.some((existing) => mountPathsConflict(existing, guestPath))) {
+                  error = String(t.MOUNT_PATH_TAKEN);
+                  draw();
+                  return;
+                }
+                finish({ folder, path: guestPath });
+              }}
+            >${t.MOUNT}</wa-button>
+          `}
+        </wa-dialog>
+      `, host);
+      redrawing = false;
+    };
+
+    draw();
   });
 }

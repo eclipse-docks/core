@@ -20,7 +20,15 @@ export class SessionRuntime {
   private checkpoints = new Map<string, Checkpoint[]>();
   private focusedId: string | null = null;
 
-  createSession(input: { title?: string; parentSessionId?: string; specialistMode?: SpecialistRole } = {}): AiSession {
+  createSession(
+    input: {
+      title?: string;
+      parentSessionId?: string;
+      specialistMode?: SpecialistRole;
+      agentId?: string;
+      projectFolder?: string;
+    } = {},
+  ): AiSession {
     const session: AiSession = {
       id: sid(),
       title: input.title ?? 'New session',
@@ -28,6 +36,8 @@ export class SessionRuntime {
       history: [],
       attachments: [],
       specialistMode: input.specialistMode ?? 'build',
+      agentId: input.agentId,
+      projectFolder: input.projectFolder,
       parentSessionId: input.parentSessionId,
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -121,6 +131,8 @@ export class SessionRuntime {
       const forked = this.createSession({
         title: `${session.title} (restored)`,
         specialistMode: cp.specialistMode,
+        agentId: session.agentId,
+        projectFolder: session.projectFolder,
       });
       this.update(forked.id, {
         history,

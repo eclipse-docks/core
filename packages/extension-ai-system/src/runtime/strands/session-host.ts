@@ -47,6 +47,7 @@ export interface SessionHostTurnInput {
   ask: CreateChatAgentOptions['ask'];
   promptEnhancers?: SystemPromptEnhancer[];
   goal?: string;
+  projectFolder?: string;
 }
 
 interface LiveAgent {
@@ -55,6 +56,7 @@ interface LiveAgent {
   approvalMode: ToolApprovalMode;
   memoryEnabled: boolean;
   modelKey: string;
+  projectFolder: string;
   commandTools: Set<string>;
   /** Rebuilt before the next turn when skills/memory contributions change. */
   stale: boolean;
@@ -208,7 +210,8 @@ export class SessionHost {
       existing.role === input.role &&
       existing.approvalMode === input.approvalMode &&
       existing.memoryEnabled === input.memoryEnabled &&
-      existing.modelKey === key
+      existing.modelKey === key &&
+      existing.projectFolder === (input.projectFolder ?? '')
     ) {
       return existing;
     }
@@ -224,6 +227,7 @@ export class SessionHost {
       model: input.model,
       promptEnhancers: input.promptEnhancers,
       goal: input.goal,
+      projectFolder: input.projectFolder,
       onProgress: (update) => {
         const live = this.agents.get(input.sessionId);
         live?.turn?.onProgress?.(update);
@@ -251,6 +255,7 @@ export class SessionHost {
       approvalMode: input.approvalMode,
       memoryEnabled: input.memoryEnabled,
       modelKey: key,
+      projectFolder: input.projectFolder ?? '',
       commandTools,
       stale: false,
       turn: null,

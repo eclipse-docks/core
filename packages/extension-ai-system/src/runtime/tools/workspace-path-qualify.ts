@@ -4,6 +4,10 @@ import {
 } from '../attachments/attachment-paths';
 import { AI_SESSIONS_FOLDER_TYPE } from '../constants';
 
+export type QualifyPathResult =
+  | { ok: true; path: string; resolvedFrom?: string }
+  | { ok: false; error: string };
+
 export type RootQualificationDecision =
   | { action: 'keep' }
   | { action: 'prefix'; root: string }
@@ -84,5 +88,51 @@ export function decideRootQualification(
   return {
     action: 'error',
     error: `Path must start with a workspace root (${durableRoots.join(', ')}). Example: ${durableRoots[0]}/${path}`,
+  };
+}
+
+/**
+ * Qualify a tool path against connected folders.
+ * A selected project prefixes relative paths and rejects every other root.
+ * Several roots and no project return an error instead of asking for a folder.
+ */
+export function qualifyToolPath(
+  path: string,
+  folders: Array<{ name: string; type: string }>,
+  mode: 'write' | 'read',
+  projectFolder?: string,
+): QualifyPathResult {
+  if (isInMemoryToolPath(path) || isAiSessionsAttachmentPath(path) || isWorkspaceRootPath(path)) {
+    return { ok: true, path };
+  }
+
+  const { visible, hiddenRoots } = splitToolFolders(folders);
+  if (pathHasKnownRoot(path, hiddenRoots)) {
+    return { ok: false, error: 'AI chat sessions are not accessible to tools.' };
+  }
+
+  const names = visible.map((folder) => folder.name);
+  const project = projectFolder && names.includes(projectFolder) ? projectFolder : undefined;
+  if (project) {
+    if (pathHasKnownRoot(path, names) && !pathHasKnownRoot(path, [project])) {
+      return { ok: false, error: `Path must stay under the project folder ${project}/.` };
+    }
+    if (pathHasKnownRoot(path, [project])) return { ok: true, path };
+    return { ok: true, path: joinUnderRoot(project, path), resolvedFrom: path };
+  }
+
+  if (pathHasKnownRoot(path, names)) return { ok: true, path };
+
+  const durableRoots = visible.filter((folder) => folder.type !== 'in-memory').map((folder) => folder.name);
+  const roots = mode === 'write' ? durableRoots : names.length ? names : durableRoots;
+  const decision = decideRootQualification(path, roots, mode);
+  if (decision.action === 'keep') return { ok: true, path };
+  if (decision.action === 'prefix') {
+    return { ok: true, path: joinUnderRoot(decision.root, path), resolvedFrom: path };
+  }
+  if (decision.action === 'error') return { ok: false, error: decision.error };
+  return {
+    ok: false,
+    error: `Choose a project folder before using a relative path. Connected folders: ${durableRoots.join(', ')}.`,
   };
 }

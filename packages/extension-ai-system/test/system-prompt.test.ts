@@ -25,6 +25,11 @@ describe('specialist prompts', () => {
     expect(prompt).toContain('add a status bar');
   });
 
+  it('names the selected project folder in the path rule', () => {
+    const prompt = systemPromptFor('build', 'edit the readme', { projectFolder: 'App' });
+    expect(prompt).toContain('Workspace paths are under App/.');
+  });
+
   it('tells an attachment turn where to read files', () => {
     const prompt = systemPromptFor('build', 'rebuild this screenshot', { hasAttachments: true });
     expect(prompt).toContain('Do not connect a folder to find attachments');

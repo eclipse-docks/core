@@ -14,9 +14,11 @@ import {
   AI_VIEW_NAME,
   BUILD_PLAN_COMMAND,
   OPEN_AI_SETTINGS_COMMAND,
+  SYSTEM_CODING_AGENTS,
   SYSTEM_MEMORY,
   appContextPromptEnhancer,
   aiRuntime,
+  builtinCodingAgentContribution,
   registerSkillCommands,
 } from './runtime';
 import { registerAiSessionsRoot } from './runtime/ai-sessions-root';
@@ -29,6 +31,7 @@ aiRuntime.start();
 registerSkillCommands();
 aiRuntime.addSystemPromptEnhancer(appContextPromptEnhancer);
 contributionRegistry.registerContribution(SYSTEM_MEMORY, builtinMemoryContribution);
+contributionRegistry.registerContribution(SYSTEM_CODING_AGENTS, builtinCodingAgentContribution);
 rootContext.put('aiRuntime', aiRuntime);
 
 contributionRegistry.registerContribution(SIDEBAR_AUXILIARY, {

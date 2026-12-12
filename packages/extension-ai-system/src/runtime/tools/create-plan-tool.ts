@@ -44,12 +44,12 @@ export const createPlanTool: ToolDefinition = {
     required: ['contents'],
   },
   readOnly: false,
-  async run(args) {
+  async run(args, ctx) {
     const contents = String(args.contents ?? '');
     if (!contents.trim()) throw new Error('Plan contents are empty');
     const target = planWriteTarget(args);
     if ('error' in target) throw new Error(target.error);
-    const qualified = await qualifyWorkspaceToolPath(target.path, 'write');
+    const qualified = await qualifyWorkspaceToolPath(target.path, 'write', ctx.projectFolder);
     if (!qualified.ok) throw new Error(qualified.error);
     if (!isPlanFilePath(qualified.path)) throw new Error('path must be a *.plan.md file');
     const resource = await resolveFile(qualified.path);

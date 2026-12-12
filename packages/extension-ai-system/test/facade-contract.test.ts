@@ -3,6 +3,7 @@
  */
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
+  SYSTEM_CODING_AGENTS,
   SYSTEM_MEMORY,
   SYSTEM_SKILLS,
   aiRuntime,
@@ -18,6 +19,7 @@ describe('ai system façade contract', () => {
   it('exports memory and skills slots used by RAG and Canvas', () => {
     expect(SYSTEM_MEMORY).toBe('system.memory');
     expect(SYSTEM_SKILLS).toBe('system.skills');
+    expect(SYSTEM_CODING_AGENTS).toBe('system.codingAgents');
     expect(typeof listMemoryContributions).toBe('function');
     expect(typeof aiRuntime.checkpoint).toBe('function');
     expect(typeof aiRuntime.listSnapshots).toBe('function');

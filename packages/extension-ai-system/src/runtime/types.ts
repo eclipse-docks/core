@@ -106,6 +106,14 @@ export interface AiSession {
   /** Attachment payloads referenced by `file` message parts. */
   attachments: SessionAttachment[];
   specialistMode: SpecialistRole;
+  /** Coding agent contribution id. Missing means Builtin. */
+  agentId?: string;
+  /** Connected workspace folder this chat works in. */
+  projectFolder?: string;
+  /** Modes the current ACP session advertised. */
+  agentModes?: Array<{ id: string; name: string; description?: string }>;
+  /** Mode selected for an external agent. Builtin uses specialistMode. */
+  agentModeId?: string;
   parentSessionId?: string;
   createdAt: number;
   updatedAt: number;

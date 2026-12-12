@@ -13,6 +13,8 @@ export interface ToolDefinition {
 export interface ToolRunContext {
   sessionId: string;
   role: SpecialistRole;
+  /** Connected folder this turn is scoped to. Relative paths resolve under it. */
+  projectFolder?: string;
 }
 
 /**

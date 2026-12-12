@@ -116,6 +116,12 @@ describe('buildCommandTools', () => {
     await expect(
       shell!.run({ commands: ['mkdir notes'] }, { sessionId: 'chat-shell-1', role: 'plan' }),
     ).rejects.toThrow(/\(r\)/);
+
+    const project = await shell!.run(
+      { commands: ['ls'] },
+      { sessionId: 'chat-shell-project', role: 'build', projectFolder: 'App' },
+    );
+    expect(project).toMatchObject({ cwd: 'App' });
   });
 
   it('asks the chat when a shell command needs an answer', async () => {

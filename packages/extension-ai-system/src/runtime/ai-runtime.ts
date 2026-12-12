@@ -4,9 +4,11 @@ import {
   publish,
   subscribe,
   TOPIC_CONTRIBUTEIONS_CHANGED,
+  workspaceService,
   type ContributionChangeEvent,
 } from '@eclipse-docks/core';
 import type {
+  AiSession,
   ChatMessage,
   EffortLevel,
   MessagePart,
@@ -54,6 +56,16 @@ import { SYSTEM_SKILLS } from './skills/skills';
 import { TOPIC } from './constants';
 import { SYSTEM_MEMORY } from './memory/memory-types';
 import { sessionHost } from './strands/session-host';
+import {
+  BUILTIN_AGENT_ID,
+  SYSTEM_CODING_AGENTS,
+  codingAgentClient,
+  codingAgentCwd,
+  composerModel,
+  effectiveProjectFolder,
+  projectFoldersFrom,
+  resolveCodingAgent,
+} from './agents';
 import type { ImmutableSnapshotMeta } from './strands/chat-session-store';
 
 const PERSIST_KEY = 'ai/v1/state';
@@ -76,6 +88,8 @@ export class AiRuntime {
   private questionResolvers = new Map<string, (answer: string | undefined) => void>();
   private started = false;
   private ready: Promise<void> = Promise.resolve();
+  private lastAgentId = BUILTIN_AGENT_ID;
+  private lastProjectFolder: string | undefined;
 
   start(): void {
     if (this.started) return;
@@ -83,8 +97,11 @@ export class AiRuntime {
     this.applyProvidersSettings(defaultProvidersSettings(), { persist: false, emit: false });
     setShellPromptHandler((request) => this.requestQuestion(request));
     subscribe(TOPIC_CONTRIBUTEIONS_CHANGED, (event: ContributionChangeEvent) => {
-      if (event.target !== SYSTEM_SKILLS && event.target !== SYSTEM_MEMORY) return;
-      sessionHost.markAllStale();
+      if (event.target === SYSTEM_SKILLS || event.target === SYSTEM_MEMORY) sessionHost.markAllStale();
+      if (event.target === SYSTEM_CODING_AGENTS) {
+        codingAgentClient.closeAll();
+        this.warmCodingAgent(this.sessions.focused()?.agentId ?? this.lastAgentId);
+      }
     });
     this.ready = this.hydrateAll();
   }
@@ -187,6 +204,97 @@ export class AiRuntime {
     void this.persist();
   }
 
+  /** New chats copy the last selected agent and project folder. */
+  createChat(input: { title?: string } = {}): AiSession {
+    this.start();
+    const session = this.sessions.createSession({
+      title: input.title ?? 'Chat',
+      agentId: this.lastAgentId,
+      projectFolder: this.lastProjectFolder,
+    });
+    this.commitSessions();
+    return session;
+  }
+
+  setCodingAgent(id: string, sessionId?: string): void {
+    this.start();
+    let agentId = BUILTIN_AGENT_ID;
+    try {
+      agentId = resolveCodingAgent(id).id;
+    } catch {
+      return;
+    }
+    const sid = this.ensureSessionId(sessionId);
+    const session = this.sessions.get(sid);
+    if (!session || session.agentId === agentId) return;
+    codingAgentClient.closeSession(sid);
+    this.lastAgentId = agentId;
+    this.sessions.update(sid, { agentId, agentModes: undefined, agentModeId: undefined });
+    this.commitSessions();
+    this.warmCodingAgent(agentId);
+  }
+
+  /** Boot a guest agent ahead of the first prompt when that agent supports it. */
+  private warmCodingAgent(id: string): void {
+    try {
+      const agent = resolveCodingAgent(id);
+      void Promise.resolve(agent.warm?.()).catch(() => undefined);
+    } catch {
+      // The agent may not be registered yet during early hydrate.
+    }
+  }
+
+  /** Point the focused chat's agent at another machine and drop its open stream. */
+  async setAgentMachine(id: string, sessionId?: string): Promise<void> {
+    this.start();
+    const session = this.sessions.get(this.ensureSessionId(sessionId));
+    if (!session) return;
+    let agent;
+    try {
+      agent = resolveCodingAgent(session.agentId);
+    } catch {
+      return;
+    }
+    if (!agent.listMachines || !agent.selectMachine) return;
+    const listed = await agent.listMachines();
+    if (listed.selected === id || !listed.choices.some((choice) => choice.id === id)) return;
+    await agent.selectMachine(id);
+    codingAgentClient.closeAgent(agent.id);
+    this.warmCodingAgent(agent.id);
+  }
+
+  setProjectFolder(name: string | undefined, sessionId?: string): void {
+    this.start();
+    const sid = this.ensureSessionId(sessionId);
+    const session = this.sessions.get(sid);
+    if (!session || session.projectFolder === name) return;
+    codingAgentClient.closeSession(sid);
+    this.lastProjectFolder = name;
+    this.sessions.update(sid, { projectFolder: name });
+    this.commitSessions();
+  }
+
+  /** Builtin keeps the host specialist mode. Other agents store the ACP mode id. */
+  setAgentMode(modeId: string, sessionId?: string): void {
+    this.start();
+    const sid = this.ensureSessionId(sessionId);
+    const session = this.sessions.get(sid);
+    if (!session) return;
+    let usesHostModel = true;
+    try {
+      usesHostModel = resolveCodingAgent(session.agentId).usesHostModel === true;
+    } catch {
+      usesHostModel = true;
+    }
+    if (usesHostModel) {
+      if (modeId === 'build' || modeId === 'plan' || modeId === 'explore') this.setSpecialistMode(modeId, sid);
+      return;
+    }
+    if (session.agentModeId === modeId) return;
+    this.sessions.update(sid, { agentModeId: modeId });
+    this.commitSessions();
+  }
+
   setSpecialistMode(mode: SpecialistRole, sessionId?: string): void {
     if (mode !== 'build' && mode !== 'plan' && mode !== 'explore') return;
     const id = this.ensureSessionId(sessionId);
@@ -255,7 +363,10 @@ export class AiRuntime {
     }
     const focused = this.sessions.focused();
     if (focused) return focused.id;
-    return this.sessions.createSession().id;
+    return this.sessions.createSession({
+      agentId: this.lastAgentId,
+      projectFolder: this.lastProjectFolder,
+    }).id;
   }
 
   /** Store attachment payloads on the session and publish them under AI Sessions/<sessionId>/attachments/. */
@@ -362,10 +473,12 @@ export class AiRuntime {
     signal?: AbortSignal;
   }): Promise<ChatMessage> {
     this.start();
-    await loadModelsCatalog().catch(() => undefined);
     const session =
       (input.sessionId ? this.sessions.get(input.sessionId) : this.sessions.focused()) ??
-      this.sessions.createSession();
+      this.sessions.createSession({
+        agentId: this.lastAgentId,
+        projectFolder: this.lastProjectFolder,
+      });
 
     const text = input.text.trim();
     const messageId = `msg-${Date.now()}-u`;
@@ -425,83 +538,115 @@ export class AiRuntime {
     this.emitSessions();
 
     const role = input.role ?? session.specialistMode ?? 'build';
+    const goal = promptSummary;
+    const liveSession = this.sessions.get(session.id)!;
+    let contribution;
+    try {
+      contribution = resolveCodingAgent(liveSession.agentId);
+    } catch (err) {
+      const missing: ChatMessage = {
+        id: `msg-${Date.now()}-e`,
+        role: 'assistant',
+        parts: [{ type: 'text', text: err instanceof Error ? err.message : 'No coding agent is registered' }],
+        createdAt: Date.now(),
+      };
+      this.sessions.addMessage(session.id, missing);
+      this.sessions.update(session.id, { status: 'idle' });
+      this.emitSessions();
+      return missing;
+    }
+    const projectFolder = await this.resolveProjectFolder(liveSession);
+    const cwd = codingAgentCwd(contribution, projectFolder);
 
+    let resolved: ReturnType<ModelRouter['resolve']> | undefined;
     const routeReq: RouteRequest = {
       role,
       complexity: Math.min(1, text.length / 800),
       requireTools: true,
     };
-    const resolved = this.models.resolve(routeReq, this.policy);
-    publish(TOPIC.modelRouted, resolved);
-
-    const provider = this.providers.resolveProvider(resolved.model) ?? this.providers.list()[0];
-    if (!provider) {
-      const err: ChatMessage = {
-        id: `msg-${Date.now()}-e`,
-        role: 'assistant',
-        parts: [{ type: 'text', text: 'No model provider configured. Open AI Settings to add one.' }],
-        createdAt: Date.now(),
-      };
-      this.sessions.addMessage(session.id, err);
-      this.sessions.update(session.id, { status: 'idle' });
-      this.emitSessions();
-      return err;
+    await loadModelsCatalog().catch(() => undefined);
+    if (contribution.usesHostModel) {
+      resolved = this.models.resolve(routeReq, this.policy);
+      publish(TOPIC.modelRouted, resolved);
+      const provider = this.providers.resolveProvider(resolved.model) ?? this.providers.list()[0];
+      if (!provider) {
+        const err: ChatMessage = {
+          id: `msg-${Date.now()}-e`,
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'No model provider configured. Open AI Settings to add one.' }],
+          createdAt: Date.now(),
+        };
+        this.sessions.addMessage(session.id, err);
+        this.sessions.update(session.id, { status: 'idle' });
+        this.emitSessions();
+        return err;
+      }
     }
+    const guestModel = contribution.usesHostModel
+      ? undefined
+      : composerModel(
+          this.models.resolve(routeReq, this.policy).model,
+          this.providersSettings.providers,
+        );
 
-    const goal = promptSummary;
-    const hasAttachments =
-      published.length > 0 || (this.sessions.get(session.id)?.attachments?.length ?? 0) > 0;
-    // Skills and prompt enhancers are Strands plugins (AgentSkills / ContextInjector).
-    const systemPrompt = systemPromptFor(role, goal, { hasAttachments });
-    const liveSession = this.sessions.get(session.id)!;
-    const providerId = resolved.model.includes('/')
-      ? resolved.model.slice(0, resolved.model.indexOf('/'))
-      : '';
-    const providerRow = this.providersSettings.providers.find((entry) => entry.id === providerId);
     const leaveToastQuiet = enterToastQuiet();
     let result: { message: ChatMessage; success: boolean };
     try {
-      result = await sessionHost.runTurn({
-        sessionId: session.id,
-        text,
-        published,
-        role,
-        systemPrompt,
-        approvalMode: this.approvalMode,
-        memoryEnabled: this.memoryEnabled,
-        title: liveSession.title,
-        attachments: (liveSession.attachments ?? []).map((a) => ({
-          id: a.id,
-          name: a.name,
-          mime: a.mime,
-          kind: a.kind,
-        })),
-        model: {
-          modelId: resolved.model,
-          provider,
-          providerOptions: resolved.providerOptions,
-          effort: resolved.effort,
-          baseUrl: providerRow?.baseUrl?.trim() || undefined,
-          apiKey: providerRow?.apiKey,
-        },
+      const turn = await codingAgentClient.runTurn({
+        docksSessionId: session.id,
+        agent: contribution,
+        cwd,
+        text: text || promptSummary,
+        modeId: contribution.usesHostModel ? undefined : liveSession.agentModeId,
+        model: guestModel,
         signal: input.signal,
         onPart: (part) => publish(TOPIC.messagePart, { sessionId: session.id, part }),
-        onProgress: (update) => publish(TOPIC.modelProgress, { sessionId: session.id, ...update }),
-        ask: async (prompt) => {
-          const req = { toolName: String(prompt), args: {}, sessionId: session.id };
+        onProgress: (update) => publish(TOPIC.messagePart, {
+          sessionId: session.id,
+          setup: true,
+          replace: update.replace,
+          part: { type: 'text', text: update.text },
+        }),
+        requestPermission: async (toolName, args) => {
+          const req = { toolName, args, sessionId: session.id };
           const action = this.permissionOverride
             ? await this.permissionOverride(req)
             : await this.requestPermission(req);
           return action === 'allow';
         },
-        promptEnhancers: this.promptEnhancers,
-        goal,
+        builtinTurn: contribution.usesHostModel && resolved ? this.builtinTurn(liveSession, {
+          text,
+          published,
+          role,
+          goal,
+          projectFolder,
+          resolved,
+          signal: input.signal,
+        }) : undefined,
       });
+      if (turn.modes) {
+        const current = this.sessions.get(session.id);
+        this.sessions.update(session.id, {
+          agentModes: turn.modes,
+          ...(!current?.agentModeId && turn.currentModeId ? { agentModeId: turn.currentModeId } : {}),
+        });
+      }
+      result = turn;
+    } catch (err) {
+      result = {
+        message: {
+          id: `msg-${Date.now()}-e`,
+          role: 'assistant',
+          parts: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }],
+          createdAt: Date.now(),
+        },
+        success: false,
+      };
     } finally {
       leaveToastQuiet();
     }
 
-    this.models.recordOutcome(role, resolved.model, resolved.effort, result.success);
+    if (resolved) this.models.recordOutcome(role, resolved.model, resolved.effort, result.success);
     this.sessions.addMessage(session.id, result.message);
 
     this.sessions.update(session.id, { status: 'idle' });
@@ -509,6 +654,71 @@ export class AiRuntime {
     this.emitSessions();
     void this.persist();
     return result.message;
+  }
+
+  private builtinTurn(
+    session: AiSession,
+    input: {
+      text: string;
+      published: SessionAttachment[];
+      role: SpecialistRole;
+      goal: string;
+      projectFolder?: string;
+      resolved: ReturnType<ModelRouter['resolve']>;
+      signal?: AbortSignal;
+    },
+  ) {
+    const provider = this.providers.resolveProvider(input.resolved.model) ?? this.providers.list()[0];
+    if (!provider) throw new Error('No model provider configured. Open AI Settings to add one.');
+    const providerId = input.resolved.model.includes('/')
+      ? input.resolved.model.slice(0, input.resolved.model.indexOf('/'))
+      : '';
+    const providerRow = this.providersSettings.providers.find((entry) => entry.id === providerId);
+    const hasAttachments = input.published.length > 0 || (session.attachments?.length ?? 0) > 0;
+    return {
+      sessionId: session.id,
+      text: input.text,
+      published: input.published,
+      role: input.role,
+      systemPrompt: systemPromptFor(input.role, input.goal, {
+        hasAttachments,
+        projectFolder: input.projectFolder,
+      }),
+      approvalMode: this.approvalMode,
+      memoryEnabled: this.memoryEnabled,
+      title: session.title,
+      attachments: (session.attachments ?? []).map((attachment) => ({
+        id: attachment.id,
+        name: attachment.name,
+        mime: attachment.mime,
+        kind: attachment.kind,
+      })),
+      model: {
+        modelId: input.resolved.model,
+        provider,
+        providerOptions: input.resolved.providerOptions,
+        effort: input.resolved.effort,
+        baseUrl: providerRow?.baseUrl?.trim() || undefined,
+        apiKey: providerRow?.apiKey,
+      },
+      signal: input.signal,
+      onProgress: (update: { text: string; progress?: number }) =>
+        publish(TOPIC.modelProgress, { sessionId: session.id, ...update }),
+      ask: async () => false,
+      promptEnhancers: this.promptEnhancers,
+      goal: input.goal,
+      projectFolder: input.projectFolder,
+    };
+  }
+
+  private async resolveProjectFolder(session: AiSession): Promise<string | undefined> {
+    const folders = projectFoldersFrom(await workspaceService.getFolders());
+    if (session.projectFolder && !folders.some((folder) => folder.name === session.projectFolder)) {
+      if (this.lastProjectFolder === session.projectFolder) this.lastProjectFolder = undefined;
+      this.sessions.update(session.id, { projectFolder: undefined });
+      return effectiveProjectFolder(folders);
+    }
+    return effectiveProjectFolder(folders, session.projectFolder);
   }
 
   private applyProvidersSettings(
@@ -587,9 +797,16 @@ export class AiRuntime {
     // Re-apply so catalog effort flags use Models.dev metadata.
     this.applyProvidersSettings(this.providersSettings, { persist: false, emit: true });
     await this.hydrate();
-    if (!this.sessions.list().length) this.sessions.createSession({ title: 'Chat' });
+    if (!this.sessions.list().length) {
+      this.sessions.createSession({
+        title: 'Chat',
+        agentId: this.lastAgentId,
+        projectFolder: this.lastProjectFolder,
+      });
+    }
     const mostRecent = this.sessions.list()[0];
     if (mostRecent) this.sessions.focus(mostRecent.id);
+    this.warmCodingAgent(mostRecent?.agentId ?? this.lastAgentId);
     for (const session of this.sessions.list()) {
       const list = session.attachments ?? [];
       if (list.length) {
@@ -631,6 +848,8 @@ export class AiRuntime {
         approvalMode?: ToolApprovalMode;
         memoryEnabled?: boolean;
         modelPolicy?: ModelPolicy;
+        lastAgentId?: string;
+        lastProjectFolder?: string;
       }>(PERSIST_KEY, PREVIOUS_PERSIST_KEY);
       if (!saved) return;
       if (saved.sessions) this.sessions.loadSnapshot(saved.sessions);
@@ -640,6 +859,8 @@ export class AiRuntime {
       if (typeof saved.memoryEnabled === 'boolean') {
         this.memoryEnabled = saved.memoryEnabled;
       }
+      if (typeof saved.lastAgentId === 'string' && saved.lastAgentId) this.lastAgentId = saved.lastAgentId;
+      if (typeof saved.lastProjectFolder === 'string') this.lastProjectFolder = saved.lastProjectFolder;
       const policy = normalizeModelPolicy(saved.modelPolicy);
       if (policy) this.policy = policy;
     } catch {
@@ -654,6 +875,8 @@ export class AiRuntime {
         approvalMode: this.approvalMode,
         memoryEnabled: this.memoryEnabled,
         modelPolicy: this.policy,
+        lastAgentId: this.lastAgentId,
+        lastProjectFolder: this.lastProjectFolder,
       });
     } catch {
       // ignore persistence failures in constrained environments

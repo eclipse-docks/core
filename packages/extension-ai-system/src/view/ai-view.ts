@@ -13,6 +13,7 @@ import {
   DocksPart,
   File as WorkspaceFile,
   commandRegistry,
+  contributionRegistry,
   FileContentType,
   filebrowserDialog,
   parseMarkdownHtml,
@@ -20,16 +21,24 @@ import {
   toastInfo,
   subscribe,
   unsubscribe,
+  TOPIC_CONTRIBUTEIONS_CHANGED,
+  TOPIC_WORKSPACE_CONNECTED,
   workspaceService,
+  type ContributionChangeEvent,
 } from '@eclipse-docks/core';
 import {
   ATTACHMENT_FILE_ACCEPT,
   MAX_ATTACHMENTS,
+  BUILTIN_AGENT_ID,
   OPEN_AI_SETTINGS_COMMAND,
+  SYSTEM_CODING_AGENTS,
   TOPIC,
   buildPlanPrompt,
   aiRuntime,
+  isCodingAgentContribution,
   isPlanFilePath,
+  projectFoldersFrom,
+  projectTriggerLabel,
   detectEffortCapability,
   estimateSessionContextUsage,
   formatBucketDetail,
@@ -50,6 +59,8 @@ import type {
   ShellPromptRequest,
   SpecialistRole,
   ToolApprovalMode,
+  CodingAgentContribution,
+  CodingAgentMachines,
 } from '../runtime';
 import {
   INITIAL_BUSY_STATUS,
@@ -307,6 +318,18 @@ export class DocksAiView extends DocksPart {
       --track-height: 0.35rem;
     }
 
+    .setup-log {
+      margin: 0;
+      max-height: 14rem;
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-family: var(--wa-font-family-code, ui-monospace, monospace);
+      font-size: var(--wa-font-size-xs, 0.75rem);
+      line-height: var(--wa-line-height-condensed, 1.4);
+      color: var(--wa-color-text-quiet);
+    }
+
     .composer-shell {
       display: flex;
       flex-direction: column;
@@ -330,6 +353,7 @@ export class DocksAiView extends DocksPart {
     .composer-meter {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: var(--wa-space-2xs);
       margin-bottom: var(--wa-space-2xs);
     }
@@ -825,9 +849,16 @@ export class DocksAiView extends DocksPart {
   @state() private modelIds: string[] = [];
   @state() private streamingParts: MessagePart[] = [];
   /** Latest WebLLM-style load report for the in-flight turn. */
-  @state() private modelProgress: { text: string; progress: number } | null = null;
+  @state() private modelProgress: { text: string; progress?: number } | null = null;
+  @state() private setupLines: string[] = [];
   @state() private historyOpen = false;
   @state() private historyQuery = '';
+  @state() private codingAgents: CodingAgentContribution[] = [];
+  @state() private agentMachines: CodingAgentMachines | undefined;
+  @state() private projectFolders: Array<{ name: string; type: string }> = [];
+  private machineWatchStop?: () => void;
+  private watchedMachineAgent?: string;
+  private machineLoad = 0;
   private unsubs: string[] = [];
   private scrollDebounceTimer?: ReturnType<typeof setTimeout>;
   private busyStatusTimer?: ReturnType<typeof setTimeout>;
@@ -857,6 +888,9 @@ export class DocksAiView extends DocksPart {
     this.syncModels();
     this.approvalMode = aiRuntime.getApprovalMode();
     this.memoryEnabled = aiRuntime.getMemoryEnabled();
+    this.refreshCodingAgents();
+    void this.syncAgentMachines();
+    void this.refreshProjects();
     void aiRuntime.whenReady().then(() => {
       this.syncSessions();
       this.restoreRoutingFromRuntime();
@@ -867,6 +901,7 @@ export class DocksAiView extends DocksPart {
     this.unsubs.push(
       subscribe(TOPIC.sessionChanged, () => {
         this.syncSessions();
+        void this.syncAgentMachines();
         this.scheduleScrollToBottom();
       }),
       subscribe(TOPIC.providersChanged, () => this.onProvidersChanged()),
@@ -887,8 +922,18 @@ export class DocksAiView extends DocksPart {
         this.scheduleScrollToBottom();
       }),
       subscribe(TOPIC.messagePart, (payload) => {
-        const { sessionId, part } = payload as { sessionId: string; part: MessagePart };
+        const { sessionId, part, setup, replace } = payload as {
+          sessionId: string;
+          part: MessagePart;
+          setup?: boolean;
+          replace?: boolean;
+        };
         if (sessionId !== this.focusedId) return;
+        if (setup) {
+          this.pushSetupLine(part.type === 'text' ? part.text : '', replace);
+          return;
+        }
+        if (this.setupLines.length) this.setupLines = [];
         if (part.type === 'text') this.modelProgress = null;
         this.streamingParts = mergePart(this.streamingParts, part);
         this.openCreatedPlan(part);
@@ -905,9 +950,18 @@ export class DocksAiView extends DocksPart {
       }),
       subscribe(TOPIC.messageDone, () => {
         this.streamingParts = [];
+        this.setupLines = [];
         this.modelProgress = null;
         this.syncSessions();
         this.scheduleScrollToBottom();
+      }),
+      subscribe(TOPIC_CONTRIBUTEIONS_CHANGED, (event) => {
+        if ((event as ContributionChangeEvent).target !== SYSTEM_CODING_AGENTS) return;
+        this.refreshCodingAgents();
+        void this.syncAgentMachines();
+      }),
+      subscribe(TOPIC_WORKSPACE_CONNECTED, () => {
+        void this.refreshProjects();
       }),
     );
   }
@@ -922,6 +976,9 @@ export class DocksAiView extends DocksPart {
     this.composerPasteBound = false;
     for (const token of this.unsubs) unsubscribe(token);
     this.unsubs = [];
+    this.machineWatchStop?.();
+    this.machineWatchStop = undefined;
+    this.watchedMachineAgent = undefined;
   }
 
   private startBusyStatus(): void {
@@ -980,12 +1037,13 @@ export class DocksAiView extends DocksPart {
 
   private deleteSession(sessionId: string): void {
     if (this.sessions.length <= 1) {
-      aiRuntime.sessions.createSession({ title: 'Chat' });
+      aiRuntime.createChat();
       aiRuntime.removeSession(sessionId);
     } else {
       aiRuntime.removeSession(sessionId);
     }
     this.streamingParts = [];
+    this.setupLines = [];
     this.modelProgress = null;
     this.syncSessions();
   }
@@ -993,6 +1051,7 @@ export class DocksAiView extends DocksPart {
   private openSession(sessionId: string): void {
     if (!aiRuntime.sessions.focus(sessionId)) return;
     this.streamingParts = [];
+    this.setupLines = [];
     this.modelProgress = null;
     this.syncSessions();
     this.historyOpen = false;
@@ -1002,8 +1061,9 @@ export class DocksAiView extends DocksPart {
   }
 
   private newSession(): void {
-    aiRuntime.sessions.createSession({ title: 'Chat' });
+    aiRuntime.createChat();
     this.streamingParts = [];
+    this.setupLines = [];
     this.modelProgress = null;
     this.historyOpen = false;
     this.historyQuery = '';
@@ -1428,6 +1488,7 @@ export class DocksAiView extends DocksPart {
     this.promptController = controller;
     this.busy = true;
     this.streamingParts = [];
+    this.setupLines = [];
     this.modelProgress = null;
     this.startBusyStatus();
     try {
@@ -1442,6 +1503,7 @@ export class DocksAiView extends DocksPart {
       this.stopBusyStatus();
       this.busy = false;
       this.streamingParts = [];
+      this.setupLines = [];
       this.modelProgress = null;
       this.syncSessions();
       this.scheduleScrollToBottom();
@@ -2042,6 +2104,18 @@ export class DocksAiView extends DocksPart {
       void this.executeCommand(OPEN_AI_SETTINGS_COMMAND, {});
       return;
     }
+    if (value.startsWith('agent:')) {
+      aiRuntime.setCodingAgent(value.slice('agent:'.length));
+      return;
+    }
+    if (value.startsWith('machine:')) {
+      void aiRuntime.setAgentMachine(value.slice('machine:'.length)).then(() => this.syncAgentMachines());
+      return;
+    }
+    if (value.startsWith('project:')) {
+      aiRuntime.setProjectFolder(value.slice('project:'.length));
+      return;
+    }
     if (value.startsWith('mode:')) {
       const mode = value.slice('mode:'.length);
       if (mode === 'build' || mode === 'plan' || mode === 'explore') {
@@ -2069,7 +2143,125 @@ export class DocksAiView extends DocksPart {
     this.onRouterSelect(value);
   }
 
+  private refreshCodingAgents(): void {
+    this.codingAgents = contributionRegistry
+      .getContributions(SYSTEM_CODING_AGENTS)
+      .filter(isCodingAgentContribution)
+      .sort((a, b) => (a.ranking ?? 0) - (b.ranking ?? 0) || a.label.localeCompare(b.label));
+  }
+
+  private async refreshProjects(): Promise<void> {
+    const folders = projectFoldersFrom(await workspaceService.getFolders());
+    this.projectFolders = folders;
+    const session = this.focusedSession();
+    if (session?.projectFolder && !folders.some((folder) => folder.name === session.projectFolder)) {
+      aiRuntime.setProjectFolder(undefined, session.id);
+    }
+  }
+
+  private async syncAgentMachines(): Promise<void> {
+    const agent = this.selectedAgent();
+    if (agent?.id !== this.watchedMachineAgent) {
+      this.machineWatchStop?.();
+      this.machineWatchStop = undefined;
+      this.watchedMachineAgent = agent?.id;
+      if (agent?.watchMachines) {
+        this.machineWatchStop = agent.watchMachines(() => {
+          void this.syncAgentMachines();
+        });
+      }
+    }
+    if (!agent?.listMachines) {
+      this.agentMachines = undefined;
+      return;
+    }
+    const ticket = ++this.machineLoad;
+    const listed = await agent.listMachines();
+    if (ticket !== this.machineLoad || this.selectedAgent()?.id !== agent.id) return;
+    this.agentMachines = listed;
+  }
+
+  private selectedAgent(): CodingAgentContribution | undefined {
+    const id = this.focusedSession()?.agentId;
+    return (
+      this.codingAgents.find((agent) => agent.id === id) ??
+      this.codingAgents.find((agent) => agent.id === BUILTIN_AGENT_ID)
+    );
+  }
+
+  private renderAgentMenu() {
+    const selected = this.selectedAgent();
+    return html`
+      <h3>Agent</h3>
+      ${this.codingAgents.length
+        ? this.codingAgents.map(
+            (agent) => html`
+              <wa-dropdown-item
+                value=${`agent:${agent.id}`}
+                type="checkbox"
+                .checked=${selected?.id === agent.id}
+              >
+                ${agent.label}
+                ${agent.detail ? html`<span slot="details">${agent.detail}</span>` : nothing}
+              </wa-dropdown-item>
+            `,
+          )
+        : html`<wa-dropdown-item disabled>No agents</wa-dropdown-item>`}
+    `;
+  }
+
+  private renderMachineMenu() {
+    const listed = this.agentMachines;
+    if (!listed) return nothing;
+    return html`
+      <wa-divider></wa-divider>
+      <h3>Machine</h3>
+      ${listed.choices.length
+        ? listed.choices.map(
+            (machine) => html`
+              <wa-dropdown-item
+                value=${`machine:${machine.id}`}
+                type="checkbox"
+                .checked=${listed.selected === machine.id}
+              >
+                ${machine.label}
+                ${machine.detail ? html`<span slot="details">${machine.detail}</span>` : nothing}
+              </wa-dropdown-item>
+            `,
+          )
+        : html`<wa-dropdown-item disabled>No Alpine machine</wa-dropdown-item>`}
+    `;
+  }
+
+  private renderProjectMenu() {
+    const stored = this.focusedSession()?.projectFolder;
+    const label = projectTriggerLabel(this.projectFolders, stored);
+    const single = this.projectFolders.length === 1;
+    return html`
+      <h3>Project</h3>
+      ${this.projectFolders.length
+        ? this.projectFolders.map(
+            (folder) => html`
+              <wa-dropdown-item
+                value=${`project:${folder.name}`}
+                type="checkbox"
+                .checked=${stored === folder.name || (!stored && single && label === folder.name)}
+              >
+                ${folder.name}
+              </wa-dropdown-item>
+            `,
+          )
+        : html`<wa-dropdown-item disabled>No project</wa-dropdown-item>`}
+    `;
+  }
+
   private renderChatModeDropdown() {
+    const agent = this.selectedAgent();
+    if (agent && agent.id !== BUILTIN_AGENT_ID) {
+      const modes = this.focusedSession()?.agentModes ?? [];
+      if (!modes.length) return nothing;
+      return this.renderAdvertisedModeDropdown(modes);
+    }
     const mode = this.chatMode();
     const current = CHAT_MODES.find((option) => option.value === mode) ?? CHAT_MODES[0]!;
     return html`
@@ -2103,6 +2295,45 @@ export class DocksAiView extends DocksPart {
             >
               ${option.label}
               <span slot="details">${option.detail}</span>
+            </wa-dropdown-item>
+          `,
+        )}
+      </wa-dropdown>
+    `;
+  }
+
+  private renderAdvertisedModeDropdown(
+    modes: Array<{ id: string; name: string; description?: string }>,
+  ) {
+    const currentId = this.focusedSession()?.agentModeId ?? modes[0]?.id;
+    const current = modes.find((mode) => mode.id === currentId) ?? modes[0]!;
+    return html`
+      <wa-dropdown
+        class="mode-menu"
+        size="s"
+        placement="top-start"
+        distance="4"
+        @wa-select=${(e: CustomEvent<{ item?: { value?: string } }>) => {
+          const value = e.detail?.item?.value;
+          if (value) aiRuntime.setAgentMode(value);
+        }}
+      >
+        <wa-button
+          slot="trigger"
+          class="composer-pick"
+          appearance="plain"
+          size="s"
+          with-caret
+          title=${current.description ? `${current.name}: ${current.description}` : current.name}
+        >
+          ${current.name}
+        </wa-button>
+        <h3>Mode</h3>
+        ${modes.map(
+          (mode) => html`
+            <wa-dropdown-item value=${mode.id} type="checkbox" .checked=${current.id === mode.id}>
+              ${mode.name}
+              ${mode.description ? html`<span slot="details">${mode.description}</span>` : nothing}
             </wa-dropdown-item>
           `,
         )}
@@ -2203,6 +2434,11 @@ export class DocksAiView extends DocksPart {
         <wa-button slot="trigger" appearance="plain" size="s" title="AI settings">
           <wa-icon name="gear" label="AI settings"></wa-icon>
         </wa-button>
+        ${this.renderAgentMenu()}
+        ${this.renderMachineMenu()}
+        <wa-divider></wa-divider>
+        ${this.renderProjectMenu()}
+        <wa-divider></wa-divider>
         <h3>Tool approvals</h3>
         ${APPROVAL_OPTIONS.map(
           (option) => html`
@@ -2295,6 +2531,7 @@ export class DocksAiView extends DocksPart {
       return html`
         <div class="msg assistant">
           ${opts.streaming ? this.renderStreamingStatus() : nothing}
+          ${opts.streaming ? this.renderSetupLog() : nothing}
           ${summaryBubble}
           ${message.id !== 'streaming' ? this.renderMessageMeta(message) : nothing}
         </div>
@@ -2306,6 +2543,7 @@ export class DocksAiView extends DocksPart {
         <wa-details class="msg-details" appearance="plain" ?open=${open}>
           <div slot="summary" class="msg-summary">
             ${opts.streaming ? this.renderStreamingStatus() : nothing}
+            ${opts.streaming ? this.renderSetupLog() : nothing}
             ${summaryBubble}
           </div>
           <div class="msg-tech">${this.renderTechnicalParts(techParts)}</div>
@@ -2315,24 +2553,38 @@ export class DocksAiView extends DocksPart {
     `;
   }
 
+  private renderSetupLog() {
+    if (!this.setupLines.length) return nothing;
+    return html`<pre class="setup-log">${this.setupLines.join('\n')}</pre>`;
+  }
+
+  private pushSetupLine(text: string, replace?: boolean): void {
+    const line = text.trim();
+    if (!line) return;
+    const lines = [...this.setupLines];
+    if (replace && lines.length) lines[lines.length - 1] = line;
+    else lines.push(line);
+    if (lines.length > 80) lines.splice(0, lines.length - 80);
+    this.setupLines = lines;
+    this.modelProgress = { text: line };
+    this.scheduleScrollToBottom();
+  }
+
   private renderStreamingStatus() {
     const progress = this.modelProgress;
-    if (!progress) {
-      return html`
-        <div class="streaming-meta">
-          <wa-spinner style="font-size: 0.85rem"></wa-spinner>
-          <span>${this.busy ? this.busyStatus : 'streaming…'}</span>
-        </div>
-      `;
-    }
-    const percent = Math.max(0, Math.min(100, Math.round(progress.progress * 100)));
+    const label = progress?.text ?? (this.busy ? this.busyStatus : 'streaming…');
+    const percent = typeof progress?.progress === 'number'
+      ? Math.max(0, Math.min(100, Math.round(progress.progress * 100)))
+      : undefined;
     return html`
       <div class="model-progress">
         <div class="streaming-meta">
           <wa-spinner style="font-size: 0.85rem"></wa-spinner>
-          <span>${progress.text}</span>
+          <span>${label}</span>
         </div>
-        <wa-progress-bar .value=${percent} label=${progress.text}></wa-progress-bar>
+        ${percent == null
+          ? nothing
+          : html`<wa-progress-bar .value=${percent} label=${label}></wa-progress-bar>`}
       </div>
     `;
   }

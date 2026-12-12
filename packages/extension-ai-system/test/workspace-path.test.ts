@@ -3,6 +3,7 @@ import {
   decideRootQualification,
   joinUnderRoot,
   pathHasKnownRoot,
+  qualifyToolPath,
   splitToolFolders,
 } from '../src/runtime/tools/workspace-path-qualify';
 
@@ -59,5 +60,36 @@ describe('workspace path qualification', () => {
   it('errors on ambiguous read instead of opening a picker', () => {
     const result = decideRootQualification('demo.canvas.js', ['tests', 'docs'], 'read');
     expect(result.action).toBe('error');
+  });
+
+  it('prefixes a relative path with the project folder and rejects another root', () => {
+    const folders = [
+      { name: 'App', type: 'indexeddb' },
+      { name: 'Docs', type: 'indexeddb' },
+      { name: 'AI Sessions', type: 'ai-sessions' },
+    ];
+    expect(qualifyToolPath('notes.md', folders, 'write', 'App')).toEqual({
+      ok: true,
+      path: 'App/notes.md',
+      resolvedFrom: 'notes.md',
+    });
+    expect(qualifyToolPath('App/notes.md', folders, 'write', 'App')).toEqual({ ok: true, path: 'App/notes.md' });
+    expect(qualifyToolPath('Docs/notes.md', folders, 'write', 'App')).toEqual({
+      ok: false,
+      error: 'Path must stay under the project folder App/.',
+    });
+    expect(qualifyToolPath('AI Sessions/secret.md', folders, 'read', 'App').ok).toBe(false);
+  });
+
+  it('does not open a folder dialog when several folders are connected and none is selected', () => {
+    const folders = [
+      { name: 'App', type: 'indexeddb' },
+      { name: 'Docs', type: 'indexeddb' },
+    ];
+    const result = qualifyToolPath('notes.md', folders, 'write');
+    expect(result).toEqual({
+      ok: false,
+      error: 'Choose a project folder before using a relative path. Connected folders: App, Docs.',
+    });
   });
 });

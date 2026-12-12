@@ -29,7 +29,7 @@ const SKIP_PREFIXES = ['disconnect_', 'install_', 'uninstall_'];
 export const BUILTIN_TOOL_NAMES = new Set(['fetch', 'create_plan']);
 
 /** Working directory of the shell tool, one per chat session. */
-const shellSessions = new Map<string, string>();
+const shellSessions = new Map<string, { cwd: string; project: string }>();
 
 function shellSegmentIds(line: string): string[] {
   return line
@@ -99,6 +99,13 @@ async function runShellCommand(
   });
 }
 
+function shellStart(ctx: ToolRunContext): string {
+  const project = ctx.projectFolder ?? '';
+  const stored = shellSessions.get(ctx.sessionId);
+  if (!stored || stored.project !== project) return project;
+  return stored.cwd;
+}
+
 function rememberedCwd(result: unknown, fallback: string): string {
   if (result && typeof result === 'object' && typeof (result as { cwd?: unknown }).cwd === 'string') {
     return (result as { cwd: string }).cwd;
@@ -113,7 +120,7 @@ async function executeShellTool(args: Record<string, unknown>, ctx: ToolRunConte
   }
 
   const explicitCwd = typeof args.cwd === 'string';
-  let cwd = explicitCwd ? String(args.cwd) : (shellSessions.get(ctx.sessionId) ?? '');
+  let cwd = explicitCwd ? String(args.cwd) : shellStart(ctx);
   if (!commands.length) {
     return runShellCommand('', cwd, false, ctx.sessionId);
   }
@@ -124,7 +131,7 @@ async function executeShellTool(args: Record<string, unknown>, ctx: ToolRunConte
     try {
       const output = await runShellCommand(command, cwd, index === 0 && explicitCwd, ctx.sessionId);
       cwd = rememberedCwd(output, cwd);
-      shellSessions.set(ctx.sessionId, cwd);
+      shellSessions.set(ctx.sessionId, { cwd, project: ctx.projectFolder ?? '' });
       const failed = Boolean(
         output && typeof output === 'object' && (output as { success?: boolean }).success === false,
       );

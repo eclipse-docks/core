@@ -43,6 +43,8 @@ export interface CreateChatAgentOptions {
   goal?: string;
   /** When true, attach MemoryManager with search/add tools and injection. Default off. */
   memoryEnabled?: boolean;
+  /** Connected folder tool paths and the shell cwd are scoped to. */
+  projectFolder?: string;
 }
 
 function resolveModel(options: CreateChatAgentOptions): Model {
@@ -118,7 +120,11 @@ function buildMemoryManager(): MemoryManager | undefined {
 /** Build a Strands Agent for one chat session. */
 export async function createChatAgent(options: CreateChatAgentOptions): Promise<Agent> {
   const catalog = buildToolCatalog(options.role);
-  const tools = toFunctionTools(catalog, { sessionId: options.sessionId, role: options.role });
+  const tools = toFunctionTools(catalog, {
+    sessionId: options.sessionId,
+    role: options.role,
+    projectFolder: options.projectFolder,
+  });
   const archive = new DirectoryStorage(aiSessionsRoot, `${options.sessionId}/archive`);
   const plugins = await buildPlugins(options);
   const memoryManager = options.memoryEnabled ? buildMemoryManager() : undefined;

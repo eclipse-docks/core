@@ -9,13 +9,15 @@ export type SystemPromptEnhancer = (
 export function systemPromptFor(
   role: string,
   goal: string,
-  opts: { hasAttachments?: boolean } = {},
+  opts: { hasAttachments?: boolean; projectFolder?: string } = {},
 ): string {
   const base = 'You are a specialist in the Eclipse Docks AI runtime. Be concise.';
   const replyRule =
     'After tools finish, write a short human-friendly final reply (what you did and the outcome). Do not paste tool arguments, stdout, JSON, or command logs — those already appear in the UI details panel.';
   const attachmentRule = opts.hasAttachments ? 'Do not connect a folder to find attachments.' : '';
-  const pathRule = 'Workspace paths start with a connected root name, such as Folder/file.';
+  const pathRule = opts.projectFolder
+    ? `Workspace paths are under ${opts.projectFolder}/.`
+    : 'Workspace paths start with a connected root name, such as Folder/file.';
   const preamble = [base, replyRule, attachmentRule, pathRule].filter(Boolean).join(' ');
   switch (role) {
     case 'plan':

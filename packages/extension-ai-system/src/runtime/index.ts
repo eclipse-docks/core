@@ -17,3 +17,4 @@ export {
   clearBuiltinMemory,
 } from './memory/builtin-memory-store';
 export * from './app-context-enhancer';
+export * from './agents';

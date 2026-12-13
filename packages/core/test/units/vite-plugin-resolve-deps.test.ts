@@ -215,7 +215,11 @@ function runMainTsTransform(
     throw new Error('missing transform');
   }
   const handler = typeof transform === 'function' ? transform : transform.handler;
-  const result = handler.call({} as never, code, id);
+  const result = handler.call({} as never, code, id, {
+    moduleType: 'js',
+    rawId: id,
+    attributes: {},
+  });
   if (result && typeof result === 'object' && 'then' in result) {
     throw new Error('expected synchronous transform result');
   }

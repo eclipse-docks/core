@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`intarray`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/intarray.tar-Bm6jSzA9-Bm6jSzA9.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as intarray};

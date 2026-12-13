@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`amcheck`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/amcheck.tar-CnwU7f2W-CnwU7f2W.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as amcheck};

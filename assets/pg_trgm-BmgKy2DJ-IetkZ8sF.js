@@ -1,1 +1,0 @@
-import{f as e}from"./pglite-opfs-worker-DY7c0tns-QGIOR0my.js";e();var t={name:`pg_trgm`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/pg_trgm.tar-Cowb8BYT-Cowb8BYT.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as pg_trgm};

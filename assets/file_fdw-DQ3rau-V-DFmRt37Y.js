@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`file_fdw`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/file_fdw.tar-BhSJYO0C-BhSJYO0C.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as file_fdw};

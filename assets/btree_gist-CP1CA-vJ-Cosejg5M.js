@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`btree_gist`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/btree_gist.tar-Bt238WMQ-Bt238WMQ.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as btree_gist};

@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`dict_int`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/dict_int.tar-VRO2tSZU-VRO2tSZU.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as dict_int};

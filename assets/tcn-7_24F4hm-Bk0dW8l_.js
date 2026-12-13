@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`tcn`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/tcn.tar-DIBh2pLA-DIBh2pLA.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as tcn};

@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`tablefunc`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/tablefunc.tar-BFJG5Hb_-BFJG5Hb_.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as tablefunc};

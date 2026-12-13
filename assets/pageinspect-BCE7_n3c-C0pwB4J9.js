@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`pageinspect`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/pageinspect.tar-DFuSPHI7-DFuSPHI7.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as pageinspect};

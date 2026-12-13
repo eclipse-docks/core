@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`earthdistance`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/earthdistance.tar-DG6PKRMN-DG6PKRMN.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as earthdistance};

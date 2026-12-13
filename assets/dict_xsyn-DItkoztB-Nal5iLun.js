@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`dict_xsyn`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/dict_xsyn.tar-jDLVQsxP-jDLVQsxP.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as dict_xsyn};

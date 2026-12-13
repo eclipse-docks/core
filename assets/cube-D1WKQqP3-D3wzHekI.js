@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`cube`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/cube.tar-CI3C7WGZ-CI3C7WGZ.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as cube};

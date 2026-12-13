@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`tsm_system_rows`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/tsm_system_rows.tar-DMsUprFr-DMsUprFr.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as tsm_system_rows};

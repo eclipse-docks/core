@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`seg`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/seg.tar-Bpt5HAEo-Bpt5HAEo.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as seg};

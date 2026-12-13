@@ -1,0 +1,1 @@
+import{l as e}from"./chunk-ZSOCVAT7--Q_mGPOy.js";e();var t={name:`pg_freespacemap`,setup:async(e,t)=>({bundlePath:new URL(`/assets/pg_freespacemap.tar-BPqO3Z3C.gz`,``+import.meta.url)})};export{t as pg_freespacemap};

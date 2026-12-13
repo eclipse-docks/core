@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`bloom`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/bloom.tar-CW7OBMSw-CW7OBMSw.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as bloom};

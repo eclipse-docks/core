@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`ltree`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/ltree.tar-Dblvn_XL-Dblvn_XL.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as ltree};

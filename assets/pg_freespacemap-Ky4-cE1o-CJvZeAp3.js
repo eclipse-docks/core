@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`pg_freespacemap`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/pg_freespacemap.tar-BPqO3Z3C-BPqO3Z3C.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as pg_freespacemap};

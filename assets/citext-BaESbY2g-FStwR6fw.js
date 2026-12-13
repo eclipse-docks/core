@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`citext`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/citext.tar-CgVpdVAj-CgVpdVAj.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as citext};

@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`hstore`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/hstore.tar-DbUN-pL9-DbUN-pL9.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as hstore};

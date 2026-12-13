@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`pgcrypto`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/pgcrypto.tar-CSxj2aDc-CSxj2aDc.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as pgcrypto};

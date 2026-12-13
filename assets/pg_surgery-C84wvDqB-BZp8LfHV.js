@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`pg_surgery`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/pg_surgery.tar-CflRt7NB-CflRt7NB.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as pg_surgery};

@@ -1,0 +1,1 @@
+import{l as e}from"./chunk-ZSOCVAT7--Q_mGPOy.js";e();var t={name:`isn`,setup:async(e,t)=>({bundlePath:new URL(`/assets/isn.tar-uR2USUCl.gz`,``+import.meta.url)})};export{t as isn};

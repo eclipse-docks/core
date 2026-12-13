@@ -1,0 +1,1 @@
+import{f as e}from"./pglite-opfs-worker-CLGE7qiG-BFAVkiLk.js";e();var t={name:`fuzzystrmatch`,setup:async(e,t)=>({bundlePath:new URL(new URL(`/assets/fuzzystrmatch.tar-D032aVzh-D032aVzh.gz`,``+import.meta.url).href,``+import.meta.url)})};export{t as fuzzystrmatch};

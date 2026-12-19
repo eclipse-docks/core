@@ -32,7 +32,7 @@
   "dependencies": {
     "@eclipse-docks/core": "*",
     "@eclipse-docks/extension-terminal": "*",
-    "unkernel": "0.3.0-261130-3ef745b"
+    "unkernel": "0.3.0-261211-8c60aa6"
   },
   "devDependencies": {
     "typescript": "^6.0.0",

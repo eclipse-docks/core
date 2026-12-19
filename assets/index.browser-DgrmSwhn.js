@@ -1,0 +1,1 @@
+import"./runtime-xYDYJ2y1-DchslH3F.js";export{t as EventStreamSerde,i as eventStreamSerdeProvider}from"./index.browser-CqgFnCFZ.js";
